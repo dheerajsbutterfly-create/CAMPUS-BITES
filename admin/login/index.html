@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Admin Sign In — Campus Bites</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/admin/assets/admin.css">
+</head>
+<body class="auth-page">
+  <main class="auth-card">
+    <div class="auth-brand">
+      <div class="brand-mark">CB</div>
+      <div>
+        <h1>Campus Bites</h1>
+        <p>Protected Admin Console</p>
+      </div>
+    </div>
+
+    <h2 class="auth-title">Admin Sign In</h2>
+    <p class="auth-subtitle">Only explicitly authorized administrator accounts can access the dashboard.</p>
+
+    <div id="login-alert" class="alert alert-error" hidden></div>
+
+    <form id="login-form" novalidate>
+      <div class="field">
+        <label for="email">Admin Email</label>
+        <input class="input" id="email" name="email" type="email" autocomplete="email" placeholder="admin@example.com" required>
+      </div>
+
+      <div class="field">
+        <label for="password">Password</label>
+        <input class="input" id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+      </div>
+
+      <button class="btn btn-primary btn-block" id="login-btn" type="submit">Sign In to Admin Panel</button>
+    </form>
+
+    <div class="auth-footer">
+      <span>Verified server-side via Supabase</span>
+      <a href="/">← Storefront</a>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js"></script>
+  <script src="/admin/assets/config.js"></script>
+  <script>
+    (() => {
+      const cfg = window.CAMPUS_BITES_CONFIG;
+      const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey);
+      const form = document.getElementById("login-form");
+      const emailEl = document.getElementById("email");
+      const passEl = document.getElementById("password");
+      const btn = document.getElementById("login-btn");
+      const alertEl = document.getElementById("login-alert");
+
+      function showError(msg) {
+        alertEl.textContent = msg;
+        alertEl.hidden = false;
+      }
+
+      async function verifyAdminAndRedirect(session) {
+        const res = await fetch(`${cfg.supabaseUrl}/functions/v1/${cfg.adminFunctionName}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "apikey": cfg.supabasePublishableKey,
+            "Authorization": `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ action: "verify-admin" }),
+        });
+
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          await client.auth.signOut();
+          showError(payload.error || "Access denied: this account is not authorized as an admin.");
+          return false;
+        }
+        window.location.replace("/admin");
+        return true;
+      }
+
+      // If already signed in and verified admin, go straight to /admin
+      (async () => {
+        try {
+          const { data } = await client.auth.getSession();
+          if (data?.session) {
+            btn.disabled = true;
+            btn.textContent = "Checking session...";
+            const ok = await verifyAdminAndRedirect(data.session);
+            if (!ok) {
+              btn.disabled = false;
+              btn.textContent = "Sign In to Admin Panel";
+            }
+          }
+        } catch {
+          btn.disabled = false;
+          btn.textContent = "Sign In to Admin Panel";
+        }
+      })();
+
+      const reason = new URLSearchParams(window.location.search).get("reason");
+      if (reason === "unauthorized") {
+        showError("Your session does not have admin privileges. Sign in with an authorized admin account.");
+      } else if (reason === "signed_out") {
+        alertEl.className = "alert alert-ok";
+        alertEl.textContent = "You have been securely signed out.";
+        alertEl.hidden = false;
+      }
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        alertEl.hidden = true;
+        alertEl.className = "alert alert-error";
+
+        const email = emailEl.value.trim();
+        const password = passEl.value;
+        if (!email || !password) {
+          showError("Please enter both your admin email and password.");
+          return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = "Verifying credentials...";
+
+        try {
+          const { data, error } = await client.auth.signInWithPassword({ email, password });
+          if (error || !data?.session) {
+            showError(error?.message || "Invalid email or password.");
+            btn.disabled = false;
+            btn.textContent = "Sign In to Admin Panel";
+            return;
+          }
+
+          await verifyAdminAndRedirect(data.session);
+        } catch (err) {
+          showError(err instanceof Error ? err.message : "Unable to connect to authentication service.");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Sign In to Admin Panel";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
