@@ -1821,18 +1821,22 @@
       }
 
       html {
-        overflow-x: clip;
-        overflow-y: auto;
+        overflow: visible;
+        scroll-behavior: auto;
         -webkit-overflow-scrolling: touch;
       }
 
       body {
         overflow: visible;
         min-height: 100svh;
-        touch-action: pan-y pinch-zoom;
+        touch-action: auto;
+        overscroll-behavior-y: auto;
+        scroll-behavior: auto;
+        -webkit-overflow-scrolling: touch;
       }
 
-      html.drawer-open {
+      html.drawer-open,
+      html.drawer-open body {
         overflow: hidden;
       }
 
@@ -1846,8 +1850,7 @@
         height: auto;
         min-height: 884px;
         overflow: visible;
-        overflow-x: clip;
-        overflow-y: clip;
+        overflow: clip;
         touch-action: pan-y pinch-zoom;
         padding: 0 calc(20 * var(--m)) calc(28 * var(--m));
       }
