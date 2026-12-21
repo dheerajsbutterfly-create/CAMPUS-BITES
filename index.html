@@ -1101,7 +1101,7 @@
       width: 100vw;
       height: 884px;
       overflow: hidden;
-      touch-action: pan-y;
+      touch-action: pan-y pinch-zoom;
       user-select: none;
       -webkit-user-select: none;
     }
@@ -1110,6 +1110,7 @@
       position: absolute;
       inset: 0;
       background: var(--bc);
+      overflow: hidden;
       pointer-events: none;
     }
 
@@ -1537,6 +1538,7 @@
       align-items: flex-end;
       justify-content: center;
       padding: 16px;
+      overscroll-behavior: contain;
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.25s ease;
@@ -1550,9 +1552,13 @@
     .menu-panel {
       width: 100%;
       max-width: 420px;
-      max-height: 742px;
+      max-height: min(742px, 84vh);
+      max-height: min(742px, 84svh);
+      max-height: min(742px, 84dvh);
       overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
+      touch-action: pan-y;
       background: color-mix(in srgb, var(--c) 82%, #1a0912);
       border: 1px solid rgba(255, 255, 255, .24);
       border-radius: 26px;
@@ -1814,9 +1820,20 @@
         --f: min(100vw * 0.94 / 960, 884px * 0.46 / 540);
       }
 
-      html, body {
+      html {
+        overflow-x: clip;
         overflow-y: auto;
-        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      body {
+        overflow: visible;
+        min-height: 100svh;
+        touch-action: pan-y pinch-zoom;
+      }
+
+      html.drawer-open {
+        overflow: hidden;
       }
 
       .hero {
@@ -1828,7 +1845,10 @@
         max-width: 100%;
         height: auto;
         min-height: 884px;
+        overflow: visible;
         overflow-x: clip;
+        overflow-y: clip;
+        touch-action: pan-y pinch-zoom;
         padding: 0 calc(20 * var(--m)) calc(28 * var(--m));
       }
 
@@ -2562,13 +2582,29 @@
         clearAuto();
       });
 
+      function onPointerCancel(e) {
+        if (!ptrDown || e.pointerId !== ptrId) return;
+        ptrDown = false;
+        ptrId = null;
+        scheduleAuto(2000);
+      }
+
       function onPointerEnd(e) {
         if (!ptrDown || e.pointerId !== ptrId) return;
         ptrDown = false;
+        ptrId = null;
         const dx = e.clientX - startX;
         const dy = e.clientY - startY;
         const ax = Math.abs(dx);
         const ay = Math.abs(dy);
+        if (stackedQuery.matches) {
+          if (ax > 40 && ax > ay * 1.25) {
+            go(dx < 0 ? 1 : -1);
+          } else {
+            scheduleAuto(2000);
+          }
+          return;
+        }
         if (Math.hypot(dx, dy) > 40) {
           const dir = ax >= ay ? (dx < 0 ? 1 : -1) : (dy < 0 ? 1 : -1);
           go(dir);
@@ -2578,7 +2614,7 @@
       }
 
       hero.addEventListener("pointerup", onPointerEnd);
-      hero.addEventListener("pointercancel", onPointerEnd);
+      hero.addEventListener("pointercancel", onPointerCancel);
 
       // Mouse wheel on desktop
       let lastWheelTime = 0;
@@ -2740,18 +2776,28 @@
         cartTotalEl.textContent = `₹${grandTotal}`;
       }
 
+      function syncBodyScrollLock() {
+        const anyOpen =
+          menuDrawer.classList.contains("open") ||
+          cartDrawer.classList.contains("open") ||
+          orderModal.classList.contains("open");
+        root.classList.toggle("drawer-open", anyOpen);
+      }
+
       function openCart() {
         clearAuto();
         closeMenu(true);
         renderCart();
         cartDrawer.classList.add("open");
         cartDrawer.setAttribute("aria-hidden", "false");
+        syncBodyScrollLock();
         observeScrollReveal(cartList.querySelectorAll(".cart-row"), 55);
       }
 
       function closeCart(skipAuto) {
         cartDrawer.classList.remove("open");
         cartDrawer.setAttribute("aria-hidden", "true");
+        syncBodyScrollLock();
         if (!skipAuto) scheduleAuto(3000);
       }
 
@@ -2798,12 +2844,14 @@
 
         orderModal.classList.add("open");
         orderModal.setAttribute("aria-hidden", "false");
+        syncBodyScrollLock();
         observeScrollReveal(orderList.querySelectorAll(".order-row"), 50);
       }
 
       function closeOrderModal() {
         orderModal.classList.remove("open");
         orderModal.setAttribute("aria-hidden", "true");
+        syncBodyScrollLock();
         scheduleAuto(3000);
       }
 
@@ -2906,12 +2954,14 @@
         closeCart(true);
         menuDrawer.classList.add("open");
         menuDrawer.setAttribute("aria-hidden", "false");
+        syncBodyScrollLock();
         observeScrollReveal(menuItems, 55);
       }
 
       function closeMenu(skipAuto) {
         menuDrawer.classList.remove("open");
         menuDrawer.setAttribute("aria-hidden", "true");
+        syncBodyScrollLock();
         if (!skipAuto) scheduleAuto(3000);
       }
 
@@ -2927,6 +2977,7 @@
         if (orderModal.classList.contains("open")) {
           orderModal.classList.remove("open");
           orderModal.setAttribute("aria-hidden", "true");
+          syncBodyScrollLock();
         }
         if (cur !== 0) {
           clearAuto();
@@ -2946,6 +2997,7 @@
           const target = Number(item.dataset.index);
           menuDrawer.classList.remove("open");
           menuDrawer.setAttribute("aria-hidden", "true");
+          syncBodyScrollLock();
           if (target !== cur) {
             clearAuto();
             go(target > cur ? 1 : -1, target);
