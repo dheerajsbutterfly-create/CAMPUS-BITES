@@ -433,14 +433,200 @@
     if (currentOrderState) refreshActiveOrderOnce(currentOrderState);
   });
 
+  const DOTLOTTIE_PLAYER_URL = "https://cdn.jsdelivr.net/npm/@dotlottie/player-component@2.7.12/dist/dotlottie-player.mjs";
+  const LOTTIE_SRC = "/loader.lottie";
+  let lottiePlayerState = "idle"; // "idle" | "loading" | "ready" | "failed"
+  let lottieFileFailed = false;
+  const reducedMotionMq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+
+  function prefersReducedMotion() {
+    return Boolean(reducedMotionMq && reducedMotionMq.matches);
+  }
+
+  function ensureDotLottiePlayer() {
+    if (prefersReducedMotion()) return;
+    if (lottiePlayerState === "ready" || lottiePlayerState === "loading" || lottiePlayerState === "failed") return;
+    if (window.customElements && window.customElements.get("dotlottie-player")) {
+      lottiePlayerState = "ready";
+      return;
+    }
+    lottiePlayerState = "loading";
+    try {
+      const s = document.createElement("script");
+      s.type = "module";
+      s.async = true;
+      s.src = DOTLOTTIE_PLAYER_URL;
+      s.onload = () => {
+        if (window.customElements && typeof window.customElements.whenDefined === "function") {
+          const timer = setTimeout(() => {
+            if (lottiePlayerState !== "ready") lottiePlayerState = "failed";
+          }, 3500);
+          window.customElements.whenDefined("dotlottie-player").then(() => {
+            clearTimeout(timer);
+            lottiePlayerState = "ready";
+          }).catch(() => {
+            clearTimeout(timer);
+            lottiePlayerState = "failed";
+          });
+        } else {
+          lottiePlayerState = "failed";
+        }
+      };
+      s.onerror = () => {
+        lottiePlayerState = "failed";
+      };
+      document.head.appendChild(s);
+    } catch {
+      lottiePlayerState = "failed";
+    }
+  }
+
+  function createLoaderElement(labelText) {
+    const wrap = document.createElement("div");
+    wrap.className = "cb-loader-wrap";
+    wrap.setAttribute("role", "status");
+    wrap.setAttribute("aria-live", "polite");
+
+    const box = document.createElement("div");
+    box.className = "cb-loader-box";
+
+    if (prefersReducedMotion()) {
+      const staticMark = document.createElement("div");
+      staticMark.className = "cb-loader-static";
+      staticMark.textContent = "•••";
+      box.appendChild(staticMark);
+    } else {
+      const spinner = document.createElement("div");
+      spinner.className = "cb-loader-spinner";
+      box.appendChild(spinner);
+
+      if (lottiePlayerState !== "failed" && !lottieFileFailed) {
+        ensureDotLottiePlayer();
+        const player = document.createElement("dotlottie-player");
+        player.setAttribute("src", LOTTIE_SRC);
+        player.setAttribute("background", "transparent");
+        player.setAttribute("speed", "1");
+        player.setAttribute("loop", "");
+        player.setAttribute("autoplay", "");
+        player.style.width = "180px";
+        player.style.height = "180px";
+        player.style.display = "block";
+        player.style.position = "relative";
+        player.style.zIndex = "1";
+        player.style.opacity = "0";
+        player.style.transition = "opacity 0.15s ease";
+
+        const showLottie = () => {
+          player.style.opacity = "1";
+          spinner.style.display = "none";
+        };
+        const fallbackToSpinner = () => {
+          lottieFileFailed = true;
+          try { player.remove(); } catch {}
+          spinner.style.display = "block";
+        };
+
+        player.addEventListener("ready", showLottie, { once: true });
+        player.addEventListener("error", fallbackToSpinner, { once: true });
+        box.appendChild(player);
+      }
+    }
+
+    wrap.appendChild(box);
+    if (labelText) {
+      const lbl = document.createElement("div");
+      lbl.className = "cb-loader-label";
+      lbl.textContent = labelText;
+      wrap.appendChild(lbl);
+    }
+    return wrap;
+  }
+
+  let menuLoaderEl = null;
+  function showMenuLoader() {
+    if (menuLoaderEl) return;
+    const overlay = document.createElement("div");
+    overlay.id = "cb-menu-loader";
+    overlay.className = "cb-menu-loader";
+    overlay.appendChild(createLoaderElement("Loading menu..."));
+    document.body.appendChild(overlay);
+    menuLoaderEl = overlay;
+  }
+
+  function hideMenuLoader() {
+    if (!menuLoaderEl) return;
+    try { menuLoaderEl.remove(); } catch {}
+    menuLoaderEl = null;
+  }
+
   if (!document.getElementById("cb-spin-style")) {
     const st = document.createElement("style");
     st.id = "cb-spin-style";
-    st.textContent = "@keyframes cbSpin { to { transform: rotate(360deg); } }";
+    st.textContent = `
+      @keyframes cbSpin { to { transform: rotate(360deg); } }
+      .cb-menu-loader {
+        position: fixed;
+        top: 0; right: 0; bottom: 0; left: 0;
+        inset: 0;
+        z-index: 60;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #8f3856;
+        background: var(--c, #8f3856);
+        color: #fff;
+        padding: 24px;
+      }
+      .cb-loader-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        text-align: center;
+        margin: 0 auto;
+      }
+      .cb-loader-box {
+        position: relative;
+        width: 180px;
+        height: 180px;
+        max-width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: transparent;
+      }
+      .cb-loader-spinner {
+        position: absolute;
+        width: 44px;
+        height: 44px;
+        border: 4px solid rgba(255, 255, 255, 0.32);
+        border-top-color: #fff;
+        border-radius: 50%;
+        animation: cbSpin 0.8s linear infinite;
+      }
+      .cb-loader-static {
+        font-size: 28px;
+        letter-spacing: 6px;
+        opacity: 0.9;
+      }
+      .cb-loader-label {
+        font-size: 14px;
+        font-weight: 600;
+        color: rgba(255, 255, 255, 0.95);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .cb-loader-spinner {
+          animation: none !important;
+          border-top-color: rgba(255, 255, 255, 0.85);
+        }
+      }
+    `;
     document.head.appendChild(st);
   }
 
   async function loadProducts() {
+    showMenuLoader();
     try {
       const data = await callStoreApi({ action: "get-storefront-config" });
       if (Array.isArray(data.products)) {
@@ -448,6 +634,8 @@
       }
     } catch {
       // keep existing menu prices as fallback
+    } finally {
+      hideMenuLoader();
     }
   }
 
@@ -462,12 +650,12 @@
     orderTitle.textContent = "Sending Request...";
     orderSubtitle.textContent = `${customerName} · ${method === "UPI" ? "UPI at Counter" : "Cash at Counter"}`;
     renderOrderItems(itemPayload, est.total, est.subtotal, est.discountAmount);
-    checkoutRoot.innerHTML = `
-      <div class="cb-note" style="text-align:center;padding:20px 14px;margin-top:8px;">
-        <div style="width:24px;height:24px;border:3px solid rgba(255,255,255,0.35);border-top-color:#fff;border-radius:50%;margin:0 auto 10px;animation:cbSpin 0.8s linear infinite;"></div>
-        Sending your order request to Campus Bites...
-      </div>
-    `;
+    checkoutRoot.innerHTML = "";
+    const noteEl = document.createElement("div");
+    noteEl.className = "cb-note";
+    noteEl.style.cssText = "text-align:center;padding:12px;margin-top:8px;background:transparent;border:0;";
+    noteEl.appendChild(createLoaderElement("Sending your order request to Campus Bites..."));
+    checkoutRoot.appendChild(noteEl);
 
     try {
       const res = await callStoreApi({
