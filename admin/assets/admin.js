@@ -1,6 +1,7 @@
 (() => {
   const cfg = window.CAMPUS_BITES_CONFIG;
   const supabase = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey);
+  const SOUND_PREF_KEY = "campus_bites_admin_sound_enabled";
 
   const authGate = document.getElementById("auth-gate");
   const appShell = document.getElementById("app-shell");
@@ -14,6 +15,7 @@
   const adminEmailEl = document.getElementById("admin-email");
   const adminRoleEl = document.getElementById("admin-role");
   const pendingPill = document.getElementById("pending-pill");
+  const soundToggle = document.getElementById("sound-toggle");
   const rtBadge = document.getElementById("rt-badge");
   const refreshBtn = document.getElementById("refresh-btn");
   const logoutBtn = document.getElementById("logout-btn");
@@ -26,6 +28,15 @@
   let settingsCache = { upi_id: "", stall_name: "CAMPUS BITES" };
   let dbTable = "orders";
   let realtimeChannel = null;
+  let pollTimer = null;
+  let audioCtx = null;
+  let hasLoadedOrdersOnce = false;
+  const seenOrderIds = new Set();
+
+  let soundEnabled = true;
+  try {
+    soundEnabled = localStorage.getItem(SOUND_PREF_KEY) !== "false";
+  } catch {}
 
   const TITLES = {
     orders: "Live Orders",
@@ -64,6 +75,7 @@
     if (s === "accepted") return `<span class="badge badge-blue">accepted</span>`;
     if (s === "paid") return `<span class="badge badge-green">paid</span>`;
     if (s === "rejected") return `<span class="badge badge-red">rejected</span>`;
+    if (s === "cancelled") return `<span class="badge badge-slate">cancelled</span>`;
     return `<span class="badge badge-slate">${esc(s)}</span>`;
   }
 
@@ -72,6 +84,71 @@
     const pn = stallName || "CAMPUS BITES";
     const am = Number(total || 0).toFixed(2);
     return `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(pn)}&am=${am}&cu=INR&tn=${encodeURIComponent(`Order #${orderNo}`)}`;
+  }
+
+  function updateSoundButton() {
+    if (!soundToggle) return;
+    soundToggle.textContent = soundEnabled ? "Sound On" : "Sound Off";
+    soundToggle.classList.toggle("btn-primary", soundEnabled);
+    soundToggle.classList.toggle("btn-secondary", !soundEnabled);
+  }
+
+  function unlockAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    } catch {}
+  }
+
+  document.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
+  if (soundToggle) {
+    updateSoundButton();
+    soundToggle.addEventListener("click", () => {
+      soundEnabled = !soundEnabled;
+      try {
+        localStorage.setItem(SOUND_PREF_KEY, String(soundEnabled));
+      } catch {}
+      updateSoundButton();
+      if (soundEnabled) {
+        unlockAudio();
+        playNewOrderChime();
+      }
+    });
+  }
+
+  function playNewOrderChime() {
+    if (!soundEnabled) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      const now = audioCtx.currentTime;
+      const freqs = [880, 1174.66];
+      freqs.forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+        gain.gain.setValueAtTime(0.0001, now + idx * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.14 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.28);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + idx * 0.14);
+        osc.stop(now + idx * 0.14 + 0.3);
+      });
+    } catch {}
+  }
+
+  function alertNewOrder(order) {
+    playNewOrderChime();
+    try {
+      if (navigator.vibrate) navigator.vibrate([220, 100, 220]);
+    } catch {}
+    toast(`New Order Request #${order.order_no ?? order.id} (${money(order.total ?? order.total_amount)})!`);
   }
 
   function toast(msg, isError = false) {
@@ -222,57 +299,72 @@
   }
 
   function updatePendingBadge() {
-    const pendingCount = ordersCache.filter((o) => o.status === "pending").length;
+    const pendingCount = ordersCache.filter((o) => !o.archived_at && o.status === "pending").length;
     pendingPill.textContent = String(pendingCount);
     pendingPill.hidden = pendingCount === 0;
   }
 
   function renderOrderCards() {
+    const activeOrders = ordersCache.filter((o) => !o.archived_at);
+    const archivedOrders = ordersCache.filter((o) => Boolean(o.archived_at));
+
+    // Revenue ALWAYS includes archived paid orders so totals never drop!
+    const allPaidOrders = ordersCache.filter((o) => o.status === "paid");
+    const paidTotal = allPaidOrders.reduce((acc, o) => acc + Number(o.total || 0), 0);
+
     const counts = {
-      ALL: ordersCache.length,
-      pending: ordersCache.filter((o) => o.status === "pending").length,
-      accepted: ordersCache.filter((o) => o.status === "accepted").length,
-      paid: ordersCache.filter((o) => o.status === "paid").length,
-      rejected: ordersCache.filter((o) => o.status === "rejected").length,
+      ALL: activeOrders.length,
+      pending: activeOrders.filter((o) => o.status === "pending").length,
+      accepted: activeOrders.filter((o) => o.status === "accepted").length,
+      paid: activeOrders.filter((o) => o.status === "paid").length,
+      rejected: activeOrders.filter((o) => o.status === "rejected" || o.status === "cancelled").length,
+      archived: archivedOrders.length,
     };
 
-    const paidTotal = ordersCache
-      .filter((o) => o.status === "paid")
-      .reduce((acc, o) => acc + Number(o.total || 0), 0);
-
-    const visible = statusFilter === "ALL"
-      ? ordersCache
-      : ordersCache.filter((o) => o.status === statusFilter);
+    const visible =
+      statusFilter === "ALL"
+        ? activeOrders
+        : statusFilter === "archived"
+        ? archivedOrders
+        : statusFilter === "rejected"
+        ? activeOrders.filter((o) => o.status === "rejected" || o.status === "cancelled")
+        : activeOrders.filter((o) => o.status === statusFilter);
 
     viewRoot.innerHTML = `
       <section class="kpi-grid">
         <div class="kpi-card"><div class="kpi-label">Pending Requests</div><div class="kpi-value" style="color:var(--amber);">${esc(counts.pending)}</div></div>
         <div class="kpi-card"><div class="kpi-label">Accepted (Unpaid)</div><div class="kpi-value" style="color:var(--blue);">${esc(counts.accepted)}</div></div>
-        <div class="kpi-card"><div class="kpi-label">Paid Orders</div><div class="kpi-value" style="color:var(--green);">${esc(counts.paid)}</div></div>
-        <div class="kpi-card"><div class="kpi-label">Paid Revenue</div><div class="kpi-value">${money(paidTotal)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Paid Orders (Total)</div><div class="kpi-value" style="color:var(--green);">${esc(allPaidOrders.length)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Paid Revenue (Incl. Archived)</div><div class="kpi-value">${money(paidTotal)}</div></div>
       </section>
 
       <div class="card">
         <div class="tab-strip">
           ${[
-            ["ALL", `All (${counts.ALL})`],
+            ["ALL", `Active (${counts.ALL})`],
             ["pending", `Pending (${counts.pending})`],
             ["accepted", `Accepted (${counts.accepted})`],
             ["paid", `Paid (${counts.paid})`],
-            ["rejected", `Rejected (${counts.rejected})`],
+            ["rejected", `Rejected / Cancelled (${counts.rejected})`],
+            ["archived", `Archived (${counts.archived})`],
           ].map(([k, lbl]) => `<button class="tab-btn filter-tab ${statusFilter === k ? "active" : ""}" data-status="${k}" type="button">${esc(lbl)}</button>`).join("")}
         </div>
         <div class="card-body">
           ${visible.length === 0
-            ? `<div class="empty-state">No ${statusFilter === "ALL" ? "" : esc(statusFilter) + " "}orders yet. New requests appear here automatically.</div>`
+            ? `<div class="empty-state">No ${statusFilter === "ALL" ? "active " : esc(statusFilter) + " "}orders yet. New requests appear here automatically.</div>`
             : `<div class="orders-grid">
                 ${visible.map((o) => {
                   const items = Array.isArray(o.items) ? o.items : [];
+                  const discount = Number(o.discount_amount || 0);
+                  const isArchived = Boolean(o.archived_at);
                   return `
                     <article class="order-card ${o.status === "pending" ? "is-pending" : o.status === "accepted" ? "is-accepted" : ""}">
                       <div class="order-card-head">
                         <span class="order-no">#${esc(o.order_no)}</span>
-                        ${statusBadge(o.status)}
+                        <div style="display:flex;gap:6px;align-items:center;">
+                          ${isArchived ? `<span class="badge badge-slate">archived</span>` : ""}
+                          ${statusBadge(o.status)}
+                        </div>
                       </div>
                       <div style="font-size:12px;color:var(--muted);">${esc(fmtTime(o.created_at))}</div>
                       <div class="order-items-box">
@@ -284,21 +376,28 @@
                               const lt = Number(it.line_total ?? Number(it.unit_price ?? 0) * qty);
                               return `<div class="order-item-line"><span>${esc(name)} × <strong>${esc(qty)}</strong></span><span>${money(lt)}</span></div>`;
                             }).join("")}
+                        ${discount > 0 ? `<div class="order-item-line" style="color:var(--green);"><span>Combo Offer (2 for ₹50)</span><span>−${money(discount)}</span></div>` : ""}
                         <div class="order-total-line">
                           <span>Total</span>
                           <span>${money(o.total)}</span>
                         </div>
                       </div>
                       <div class="order-card-actions">
-                        ${o.status === "pending" ? `
+                        ${!isArchived && o.status === "pending" ? `
                           <button class="btn btn-success btn-sm act-accept" data-id="${esc(o.id)}" type="button">Accept</button>
                           <button class="btn btn-danger btn-sm act-reject" data-id="${esc(o.id)}" type="button">Reject</button>
                         ` : ""}
-                        ${o.status === "accepted" ? `
+                        ${!isArchived && o.status === "accepted" ? `
                           <button class="btn btn-primary btn-sm act-qr" data-id="${esc(o.id)}" type="button">Show UPI QR</button>
                           <button class="btn btn-success btn-sm act-paid" data-id="${esc(o.id)}" type="button">Mark as Paid</button>
                         ` : ""}
-                        ${o.status !== "pending" ? `
+                        ${o.status === "paid" && !isArchived ? `
+                          <button class="btn btn-secondary btn-sm act-archive" data-id="${esc(o.id)}" data-no="${esc(o.order_no)}" type="button">Archive</button>
+                        ` : ""}
+                        ${o.status === "paid" && isArchived ? `
+                          <button class="btn btn-secondary btn-sm act-unarchive" data-id="${esc(o.id)}" data-no="${esc(o.order_no)}" type="button">Restore</button>
+                        ` : ""}
+                        ${o.status === "rejected" || o.status === "cancelled" ? `
                           <button class="btn btn-secondary btn-sm act-del" data-id="${esc(o.id)}" data-no="${esc(o.order_no)}" type="button">Delete</button>
                         ` : ""}
                       </div>
@@ -328,8 +427,7 @@
           openUpiQrModal(res.order, res.upi);
         } catch (err) {
           toast(err.message, true);
-          btn.disabled = false;
-          btn.textContent = "Accept";
+          await fetchOrders();
         }
       })
     );
@@ -344,8 +442,7 @@
           await fetchOrders();
         } catch (err) {
           toast(err.message, true);
-          btn.disabled = false;
-          btn.textContent = "Reject";
+          await fetchOrders();
         }
       })
     );
@@ -367,19 +464,46 @@
           await fetchOrders();
         } catch (err) {
           toast(err.message, true);
+          await fetchOrders();
+        }
+      })
+    );
+
+    viewRoot.querySelectorAll(".act-archive").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          await api({ action: "archive-order", order_id: Number(btn.dataset.id) });
+          toast(`Order #${btn.dataset.no} archived (kept in revenue total).`);
+          await fetchOrders();
+        } catch (err) {
+          toast(err.message, true);
           btn.disabled = false;
-          btn.textContent = "Mark as Paid";
+        }
+      })
+    );
+
+    viewRoot.querySelectorAll(".act-unarchive").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          await api({ action: "unarchive-order", order_id: Number(btn.dataset.id) });
+          toast(`Order #${btn.dataset.no} restored.`);
+          await fetchOrders();
+        } catch (err) {
+          toast(err.message, true);
+          btn.disabled = false;
         }
       })
     );
 
     viewRoot.querySelectorAll(".act-del").forEach((btn) =>
       btn.addEventListener("click", async () => {
-        if (!window.confirm(`Delete Order #${btn.dataset.no}?`)) return;
+        if (!window.confirm(`Permanently delete Order #${btn.dataset.no}?`)) return;
         btn.disabled = true;
         try {
-          await api({ action: "delete-order", order_id: Number(btn.dataset.id) });
-          toast(`Order #${btn.dataset.no} deleted.`);
+          const res = await api({ action: "delete-order", order_id: Number(btn.dataset.id) });
+          toast(res.archived ? `Order #${btn.dataset.no} archived (paid orders cannot be deleted).` : `Order #${btn.dataset.no} deleted.`);
           await fetchOrders();
         } catch (err) {
           toast(err.message, true);
@@ -389,16 +513,36 @@
     );
   }
 
+  let fetchInFlight = false;
   async function fetchOrders(showLoader = false) {
+    if (fetchInFlight && !showLoader) return;
+    fetchInFlight = true;
     if (showLoader && currentView === "orders") viewRoot.innerHTML = loadingHtml("Loading orders...");
     try {
       const data = await api({ action: "orders", status: "ALL" });
-      ordersCache = data.orders ?? [];
+      const incoming = data.orders ?? [];
+
+      // Alert only once for each genuinely new pending order (deduped across Realtime + polling)
+      if (hasLoadedOrdersOnce) {
+        for (const o of incoming) {
+          if (!seenOrderIds.has(o.id) && o.status === "pending" && !o.archived_at) {
+            alertNewOrder(o);
+          }
+        }
+      }
+      incoming.forEach((o) => seenOrderIds.add(o.id));
+      hasLoadedOrdersOnce = true;
+
+      ordersCache = incoming;
       if (data.settings) settingsCache = data.settings;
       updatePendingBadge();
       if (currentView === "orders") renderOrderCards();
     } catch (err) {
-      if (currentView === "orders") viewRoot.innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
+      if (currentView === "orders" && showLoader) {
+        viewRoot.innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
+      }
+    } finally {
+      fetchInFlight = false;
     }
   }
 
@@ -489,8 +633,9 @@
     }
   }
 
-  function startAdminRealtime() {
+  function startAdminRealtimeAndPolling() {
     if (realtimeChannel) supabase.removeChannel(realtimeChannel);
+    if (pollTimer) clearInterval(pollTimer);
     rtBadge.textContent = "Connecting…";
     rtBadge.className = "badge badge-slate";
 
@@ -499,10 +644,7 @@
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "orders" },
-        (payload) => {
-          if (payload.eventType === "INSERT" && payload.new) {
-            toast(`New Order Request #${payload.new.order_no ?? payload.new.id} (${money(payload.new.total ?? payload.new.total_amount)})!`);
-          }
+        () => {
           fetchOrders(false);
         }
       )
@@ -510,12 +652,27 @@
         if (status === "SUBSCRIBED") {
           rtBadge.textContent = "● Live";
           rtBadge.className = "badge badge-green";
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          rtBadge.textContent = "Reconnecting";
+          // Reload immediately on connect AND on every reconnect so no order is ever missed.
+          fetchOrders(false);
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          rtBadge.textContent = "Polling Backup";
           rtBadge.className = "badge badge-amber";
         }
       });
+
+    // Polling backup every 10 seconds alongside Realtime
+    pollTimer = setInterval(() => {
+      fetchOrders(false);
+    }, 10000);
   }
+
+  // Reload right away when admin unlocks phone or returns to tab
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && session) fetchOrders(false);
+  });
+  window.addEventListener("online", () => {
+    if (session) fetchOrders(false);
+  });
 
   function switchView(view) {
     currentView = view;
@@ -532,6 +689,7 @@
 
   logoutBtn.addEventListener("click", async () => {
     logoutBtn.disabled = true;
+    if (pollTimer) clearInterval(pollTimer);
     if (realtimeChannel) supabase.removeChannel(realtimeChannel);
     await supabase.auth.signOut();
     window.location.replace("/admin/login?reason=signed_out");
@@ -551,7 +709,7 @@
       authGate.hidden = true;
       appShell.hidden = false;
       await switchView("orders");
-      startAdminRealtime();
+      startAdminRealtimeAndPolling();
     } catch {
       window.location.replace("/admin/login?reason=unauthorized");
     }

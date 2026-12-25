@@ -7,7 +7,22 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const ALLOWED_STALL_STATUSES = new Set(["pending", "accepted", "rejected", "paid"]);
+const ALLOWED_STALL_STATUSES = new Set(["pending", "accepted", "rejected", "cancelled", "paid"]);
+const VALID_STATUS_TRANSITIONS: Record<string, Set<string>> = {
+  pending: new Set(["accepted", "rejected", "cancelled"]),
+  accepted: new Set(["paid"]),
+  rejected: new Set([]),
+  cancelled: new Set([]),
+  paid: new Set([]),
+};
+
+function canTransitionStatus(fromStatus: string, toStatus: string): boolean {
+  const from = String(fromStatus || "").toLowerCase();
+  const to = String(toStatus || "").toLowerCase();
+  if (from === to) return true;
+  return VALID_STATUS_TRANSITIONS[from]?.has(to) ?? false;
+}
+
 const ALLOWED_ORDER_STATUSES = new Set([
   "Order received",
   "Preparing",
@@ -20,6 +35,7 @@ const ALLOWED_ORDER_STATUSES = new Set([
   "pending",
   "accepted",
   "rejected",
+  "cancelled",
   "paid",
 ]);
 const ALLOWED_PAYMENT_STATUSES = new Set(["Paid", "Pending", "Failed", "Refunded"]);
@@ -348,9 +364,12 @@ Deno.serve(async (req: Request) => {
       let rows = (ordersRes.data ?? []).map((o: Record<string, unknown>) => ({
         ...o,
         order_no: o.order_no ?? o.id,
+        subtotal: Number(o.subtotal ?? o.total ?? o.total_amount ?? 0),
+        discount_amount: Number(o.discount_amount ?? 0),
         total: Number(o.total ?? o.total_amount ?? 0),
         total_amount: Number(o.total_amount ?? o.total ?? 0),
         status: o.status ?? "pending",
+        archived_at: o.archived_at ?? null,
         upi_url:
           o.status === "accepted"
             ? buildUpiUrl(
@@ -408,7 +427,21 @@ Deno.serve(async (req: Request) => {
       const nextStatus = typeof body?.status === "string" ? body.status.trim().toLowerCase() : "";
       if (!Number.isInteger(orderId) || orderId <= 0) return json({ error: "Invalid order_id" }, 400);
       if (!ALLOWED_STALL_STATUSES.has(nextStatus)) {
-        return json({ error: "Invalid status. Must be pending, accepted, rejected, or paid." }, 400);
+        return json({ error: "Invalid status. Must be pending, accepted, rejected, cancelled, or paid." }, 400);
+      }
+
+      const { data: currentOrder, error: curErr } = await adminClient
+        .from("orders")
+        .select("id, order_no, status")
+        .eq("id", orderId)
+        .maybeSingle();
+      if (curErr || !currentOrder) return json({ error: "Order not found" }, 404);
+
+      if (!canTransitionStatus(String(currentOrder.status), nextStatus)) {
+        return json(
+          { error: `Invalid status change: Order #${currentOrder.order_no} cannot move from "${currentOrder.status}" to "${nextStatus}".` },
+          409
+        );
       }
 
       const patch: Record<string, unknown> = { status: nextStatus };
@@ -418,7 +451,7 @@ Deno.serve(async (req: Request) => {
       } else if (nextStatus === "accepted") {
         patch.order_status = "Preparing";
         patch.payment_status = "Pending";
-      } else if (nextStatus === "rejected") {
+      } else if (nextStatus === "rejected" || nextStatus === "cancelled") {
         patch.order_status = "Cancelled";
         patch.payment_status = "Failed";
       } else if (nextStatus === "paid") {
@@ -430,7 +463,7 @@ Deno.serve(async (req: Request) => {
         .from("orders")
         .update(patch)
         .eq("id", orderId)
-        .select("id, order_no, items, total, status, created_at, client_token")
+        .select("id, order_no, items, subtotal, discount_amount, total, status, created_at, archived_at, client_token")
         .single();
 
       if (error || !updated) return json({ error: error?.message ?? "Order not found" }, 400);
@@ -466,8 +499,11 @@ Deno.serve(async (req: Request) => {
           id: updated.id,
           order_no: updated.order_no,
           items: updated.items,
+          subtotal: Number(updated.subtotal ?? updated.total ?? 0),
+          discount_amount: Number(updated.discount_amount ?? 0),
           total: Number(updated.total),
           status: updated.status,
+          archived_at: updated.archived_at ?? null,
           created_at: updated.created_at,
         },
         upi,
@@ -480,12 +516,27 @@ Deno.serve(async (req: Request) => {
       if (!Number.isInteger(orderId) || orderId <= 0) return json({ error: "Invalid order_id" }, 400);
       if (!ALLOWED_ORDER_STATUSES.has(nextStatus)) return json({ error: "Invalid order status" }, 400);
 
+      const { data: currentOrder, error: curErr } = await adminClient
+        .from("orders")
+        .select("id, order_no, status")
+        .eq("id", orderId)
+        .maybeSingle();
+      if (curErr || !currentOrder) return json({ error: "Order not found" }, 404);
+
       const patch: Record<string, unknown> = { order_status: nextStatus };
       const low = nextStatus.toLowerCase();
-      if (low === "cancelled" || low === "rejected") patch.status = "rejected";
+      if (low === "cancelled") patch.status = "cancelled";
+      else if (low === "rejected") patch.status = "rejected";
       else if (low === "preparing" || low === "ready for pickup" || low === "accepted") patch.status = "accepted";
       else if (low === "completed" || low === "paid") patch.status = "paid";
       else if (low === "order received" || low === "pending") patch.status = "pending";
+
+      if (patch.status && !canTransitionStatus(String(currentOrder.status), String(patch.status))) {
+        return json(
+          { error: `Invalid status change: Order #${currentOrder.order_no} cannot move from "${currentOrder.status}" to "${patch.status}".` },
+          409
+        );
+      }
 
       const { data, error } = await adminClient
         .from("orders")
@@ -506,9 +557,43 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, order: data });
     }
 
+    if (action === "archive-order" || action === "unarchive-order") {
+      const orderId = Number(body?.order_id);
+      if (!Number.isInteger(orderId) || orderId <= 0) return json({ error: "Invalid order_id" }, 400);
+      const archivedAt = action === "archive-order" ? new Date().toISOString() : null;
+      const { data, error } = await adminClient
+        .from("orders")
+        .update({ archived_at: archivedAt })
+        .eq("id", orderId)
+        .select("id, order_no, status, archived_at")
+        .single();
+      if (error) return json({ error: error.message }, 400);
+      return json({ ok: true, archived: Boolean(archivedAt), order: data });
+    }
+
     if (action === "delete-order") {
       const orderId = Number(body?.order_id);
       if (!Number.isInteger(orderId) || orderId <= 0) return json({ error: "Invalid order_id" }, 400);
+
+      const { data: ord, error: fetchErr } = await adminClient
+        .from("orders")
+        .select("id, order_no, status, payment_status")
+        .eq("id", orderId)
+        .maybeSingle();
+      if (fetchErr || !ord) return json({ error: "Order not found" }, 404);
+
+      // Never permanently delete paid orders — archive them so revenue totals remain intact.
+      if (ord.status === "paid" || ord.payment_status === "Paid") {
+        const { data: archived, error: archErr } = await adminClient
+          .from("orders")
+          .update({ archived_at: new Date().toISOString() })
+          .eq("id", orderId)
+          .select("id, order_no, status, archived_at")
+          .single();
+        if (archErr) return json({ error: archErr.message }, 400);
+        return json({ ok: true, archived: true, order: archived, message: "Paid orders are archived instead of deleted to preserve revenue totals." });
+      }
+
       const { error } = await adminClient.from("orders").delete().eq("id", orderId);
       if (error) return json({ error: error.message }, 400);
       return json({ ok: true, deleted_id: orderId });
@@ -612,8 +697,15 @@ Deno.serve(async (req: Request) => {
         .single();
 
       const orderPatch: Record<string, unknown> = { payment_status: nextStatus };
-      if (nextStatus === "Paid") orderPatch.status = "paid";
-      else if (nextStatus === "Failed") orderPatch.status = "rejected";
+      const desiredStatus = nextStatus === "Paid" ? "paid" : nextStatus === "Failed" ? "rejected" : null;
+      if (desiredStatus && canTransitionStatus(String(ord.status), desiredStatus)) {
+        orderPatch.status = desiredStatus;
+      } else if (desiredStatus && String(ord.status) !== desiredStatus) {
+        return json(
+          { error: `Invalid status change: Order #${ord.order_no ?? orderId} cannot move from "${ord.status}" to "${desiredStatus}".` },
+          409
+        );
+      }
       if (utrNumber) orderPatch.utr_number = utrNumber;
 
       const { data: updatedOrder, error: updErr } = await adminClient

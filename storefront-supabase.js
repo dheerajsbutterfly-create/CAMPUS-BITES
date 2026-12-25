@@ -2,6 +2,8 @@
   const SUPABASE_URL = "https://onwansubjrjjnvxqygay.supabase.co";
   const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_9v7yefbNiZPE858TD4ltzw_wEcRPVrT";
   const ACTIVE_ORDER_KEY = "campus_bites_active_order_v1";
+  const PENDING_CHECKOUT_KEY = "campus_bites_pending_checkout_v1";
+  const DEVICE_ID_KEY = "campus_bites_device_id_v1";
 
   const store = window.__cbStore;
   if (!store || !window.supabase) return;
@@ -19,6 +21,8 @@
   let activeChannel = null;
   let pollTimer = null;
   let currentOrderState = null;
+  let isOfflineRetrying = false;
+  let sendInFlight = false;
 
   function esc(val) {
     return String(val ?? "")
@@ -33,17 +37,74 @@
     return `₹${Number(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
   }
 
-  async function callStoreApi(body) {
-    const res = await fetch(fnUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "apikey": SUPABASE_PUBLISHABLE_KEY,
-      },
-      body: JSON.stringify(body),
+  function generateUuid() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return window.crypto.randomUUID();
+    }
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
     });
+  }
+
+  function getDeviceId() {
+    try {
+      let id = localStorage.getItem(DEVICE_ID_KEY);
+      if (!id) {
+        id = generateUuid();
+        localStorage.setItem(DEVICE_ID_KEY, id);
+      }
+      return id;
+    } catch {
+      return "";
+    }
+  }
+
+  // Combo pricing: any two ₹30 items cost ₹50 (mixing allowed). A single one costs ₹30.
+  function computeComboPricing(items) {
+    let subtotal = 0;
+    let qty30 = 0;
+    for (const it of items) {
+      const qty = Number(it.quantity ?? it.qty ?? 1);
+      const unitPrice = Number(it.unit_price ?? it.unitPrice ?? 0);
+      const lineTotal = Number(it.line_total ?? unitPrice * qty);
+      subtotal += lineTotal;
+      if (Math.abs(unitPrice - 30) < 0.001) qty30 += qty;
+    }
+    const comboPairs = Math.floor(qty30 / 2);
+    const discountAmount = comboPairs * 10;
+    const total = Math.max(0, subtotal - discountAmount);
+    return { subtotal, comboPairs, discountAmount, total };
+  }
+
+  window.__cbComputeCombo = computeComboPricing;
+
+  async function callStoreApi(body) {
+    let res;
+    try {
+      res = await fetch(fnUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_PUBLISHABLE_KEY,
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (netErr) {
+      const err = new Error("Network error. Please check your connection.");
+      err.isNetwork = true;
+      err.status = 0;
+      throw err;
+    }
+
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    if (!res.ok) {
+      const err = new Error(data.error || `Request failed (${res.status})`);
+      err.status = res.status;
+      err.isNetwork = res.status >= 500;
+      throw err;
+    }
     return data;
   }
 
@@ -69,6 +130,22 @@
     }
   }
 
+  function savePendingCheckout(obj) {
+    try {
+      if (obj) localStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify(obj));
+      else localStorage.removeItem(PENDING_CHECKOUT_KEY);
+    } catch {}
+  }
+
+  function loadPendingCheckout() {
+    try {
+      const raw = localStorage.getItem(PENDING_CHECKOUT_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
   function stopWatchingOrder() {
     if (pollTimer) {
       clearInterval(pollTimer);
@@ -80,9 +157,15 @@
     }
   }
 
-  function renderOrderItems(items, total) {
+  function renderOrderItems(items, total, subtotalOverride, discountOverride) {
     const list = Array.isArray(items) ? items : [];
-    orderList.innerHTML = list
+    const pricing = computeComboPricing(list);
+    const subtotal = subtotalOverride !== undefined ? Number(subtotalOverride) : pricing.subtotal;
+    const discountAmount = discountOverride !== undefined ? Number(discountOverride) : pricing.discountAmount;
+    const comboPairs = discountAmount > 0 ? Math.floor(discountAmount / 10) : 0;
+    const finalTotal = total !== undefined ? Number(total) : pricing.total;
+
+    let html = list
       .map((it) => {
         const name = it.product_name ?? it.name ?? "Item";
         const qty = Number(it.quantity ?? it.qty ?? 1);
@@ -94,12 +177,33 @@
           </div>
         `;
       })
-      .join("") + `
-        <div class="order-row" style="background:rgba(255,255,255,0.2);font-weight:700;">
-          <span>Total</span>
-          <span>${money(total)}</span>
+      .join("");
+
+    if (discountAmount > 0) {
+      html += `
+        <div class="order-row" style="opacity:0.9;">
+          <span>Subtotal</span>
+          <span>${money(subtotal)}</span>
+        </div>
+        <div class="order-row" style="background:rgba(16,185,129,0.22);color:#ecfdf5;">
+          <span>Combo Offer (2 for ₹50 × ${esc(comboPairs)})</span>
+          <strong>−${money(discountAmount)}</strong>
         </div>
       `;
+    }
+
+    html += `
+      <div class="order-row" style="background:rgba(255,255,255,0.2);font-weight:700;">
+        <span>Total</span>
+        <span>${money(finalTotal)}</span>
+      </div>
+    `;
+    orderList.innerHTML = html;
+  }
+
+  function updateOfflineBanner() {
+    const el = document.getElementById("cb-offline-banner");
+    if (el) el.hidden = !isOfflineRetrying;
   }
 
   // Strictly NO QR code, NO UPI ID, NO phone/email/UTR anywhere on customer screens!
@@ -107,10 +211,16 @@
     const orderNo = state.order_no;
     const status = String(state.status || "pending").toLowerCase();
     orderFooter.hidden = true;
-    renderOrderItems(state.items, state.total);
+    renderOrderItems(state.items, state.total, state.subtotal, state.discount_amount);
+
+    const offlineBanner = `
+      <div id="cb-offline-banner" class="cb-note" style="text-align:center;font-size:12px;margin-top:10px;background:rgba(251,191,36,0.25);border-color:rgba(253,230,138,0.65);" ${isOfflineRetrying ? "" : "hidden"}>
+        Connection unstable — retrying automatically...
+      </div>
+    `;
 
     if (status === "pending") {
-      orderTitle.textContent = `Order #${orderNo}`;
+      orderTitle.textContent = orderNo ? `Order #${orderNo}` : "Saved Order";
       orderSubtitle.textContent = "";
       checkoutRoot.innerHTML = `
         <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;">
@@ -118,7 +228,13 @@
           <strong style="display:block;font-size:15px;">Waiting for the stall to accept your order...</strong>
           <span style="display:block;font-size:12.5px;opacity:0.85;margin-top:6px;">This screen updates automatically.</span>
         </div>
+        ${offlineBanner}
+        <button id="cb-cancel-order" type="button" style="width:100%;margin-top:12px;padding:11px 16px;border-radius:14px;border:1px solid rgba(255,255,255,0.45);background:rgba(0,0,0,0.16);color:#fff;font-size:13.5px;font-weight:600;cursor:pointer;">Cancel Order</button>
       `;
+      const cancelBtn = document.getElementById("cb-cancel-order");
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", () => handleCancelOrder(state, cancelBtn));
+      }
     } else if (status === "accepted") {
       orderTitle.textContent = `Order #${orderNo} Accepted`;
       orderSubtitle.textContent = "";
@@ -126,6 +242,7 @@
         <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;background:rgba(16,185,129,0.28);border-color:rgba(167,243,208,0.65);">
           <strong style="display:block;font-size:16px;line-height:1.45;">Order accepted. Your order number is #${esc(orderNo)}. Please pay at the counter.</strong>
         </div>
+        ${offlineBanner}
         <button class="cart-checkout-btn" id="cb-new-order" type="button" style="margin-top:14px;">Start New Order</button>
       `;
     } else if (status === "rejected") {
@@ -134,6 +251,15 @@
       checkoutRoot.innerHTML = `
         <div class="cb-note err" style="text-align:center;padding:22px 14px;margin-top:8px;">
           <strong style="display:block;font-size:15.5px;line-height:1.45;">Sorry, this order was not accepted.</strong>
+        </div>
+        <button class="cart-checkout-btn" id="cb-new-order" type="button" style="margin-top:14px;">Back to Menu</button>
+      `;
+    } else if (status === "cancelled") {
+      orderTitle.textContent = `Order #${orderNo} Cancelled`;
+      orderSubtitle.textContent = "";
+      checkoutRoot.innerHTML = `
+        <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;">
+          <strong style="display:block;font-size:15.5px;line-height:1.45;">Your order was cancelled.</strong>
         </div>
         <button class="cart-checkout-btn" id="cb-new-order" type="button" style="margin-top:14px;">Back to Menu</button>
       `;
@@ -158,15 +284,87 @@
     }
   }
 
-  function applyStatusUpdate(nextStatus) {
-    if (!currentOrderState) return;
-    const normalized = String(nextStatus || "").toLowerCase();
-    if (currentOrderState.status === normalized) return;
-    const updated = { ...currentOrderState, status: normalized };
+  async function handleCancelOrder(state, cancelBtn) {
+    if (!window.confirm(`Cancel Order #${state.order_no}?`)) return;
+    cancelBtn.disabled = true;
+    cancelBtn.textContent = "Cancelling...";
+    try {
+      const res = await callStoreApi({
+        action: "cancel-request",
+        client_token: state.client_token,
+      });
+      if (res?.order) {
+        const updated = {
+          ...state,
+          status: res.order.status,
+          subtotal: res.order.subtotal,
+          discount_amount: res.order.discount_amount,
+          total: res.order.total,
+        };
+        saveActiveOrder(updated);
+        stopWatchingOrder();
+        renderOrderStatus(updated);
+      }
+    } catch (err) {
+      if (err.status === 409) {
+        // Order may have just been accepted by admin; refresh immediately.
+        await refreshActiveOrderOnce(state);
+      } else {
+        cancelBtn.disabled = false;
+        cancelBtn.textContent = "Cancel Order";
+        window.alert(err.message || "Could not cancel order right now. Please try again.");
+      }
+    }
+  }
+
+  function applyOrderPayload(order) {
+    if (!currentOrderState || !order) return;
+    const normalized = String(order.status || "").toLowerCase();
+    const changed =
+      currentOrderState.status !== normalized ||
+      currentOrderState.order_no !== order.order_no ||
+      Number(currentOrderState.total) !== Number(order.total);
+    if (!changed) return;
+
+    const updated = {
+      ...currentOrderState,
+      order_id: order.id ?? currentOrderState.order_id,
+      order_no: order.order_no ?? currentOrderState.order_no,
+      items: order.items ?? currentOrderState.items,
+      subtotal: order.subtotal ?? currentOrderState.subtotal,
+      discount_amount: order.discount_amount ?? currentOrderState.discount_amount,
+      total: order.total ?? currentOrderState.total,
+      status: normalized,
+    };
     saveActiveOrder(updated);
     renderOrderStatus(updated);
-    if (normalized === "rejected" || normalized === "paid") {
+    if (normalized === "rejected" || normalized === "cancelled" || normalized === "paid") {
       stopWatchingOrder();
+    }
+  }
+
+  async function refreshActiveOrderOnce(state) {
+    if (!state?.client_token) return;
+    try {
+      const res = await callStoreApi({
+        action: "order-status",
+        client_token: state.client_token,
+      });
+      isOfflineRetrying = false;
+      updateOfflineBanner();
+      if (res?.order) {
+        applyOrderPayload(res.order);
+      }
+    } catch (err) {
+      if (err.status === 404) {
+        // Only clear saved order when the server explicitly confirms it does not exist.
+        stopWatchingOrder();
+        saveActiveOrder(null);
+        return;
+      }
+      // Network or 5xx error: KEEP saved order and retry automatically!
+      isOfflineRetrying = true;
+      updateOfflineBanner();
     }
   }
 
@@ -179,27 +377,37 @@
       .channel(`order-status:${state.client_token}`)
       .on("broadcast", { event: "status_change" }, (msg) => {
         const nextStatus = msg?.payload?.status;
-        if (nextStatus) applyStatusUpdate(nextStatus);
+        if (nextStatus) {
+          isOfflineRetrying = false;
+          applyOrderPayload({
+            status: nextStatus,
+            order_no: msg?.payload?.order_no,
+            total: msg?.payload?.total,
+          });
+        }
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          refreshActiveOrderOnce(state);
+        }
+      });
 
     // 2. Fallback poll every 5s in case mobile tab sleeps / drops socket
-    pollTimer = setInterval(async () => {
-      try {
-        const res = await callStoreApi({
-          action: "order-status",
-          client_token: state.client_token,
-        });
-        if (res?.order?.status) {
-          applyStatusUpdate(res.order.status);
-        }
-      } catch {
-        // ignore transient network glitches on mobile
-      }
+    pollTimer = setInterval(() => {
+      refreshActiveOrderOnce(state);
     }, 5000);
   }
 
-  // Inject minimal spinner keyframe once
+  // Re-check status immediately when user returns to tab or comes back online
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && currentOrderState) {
+      refreshActiveOrderOnce(currentOrderState);
+    }
+  });
+  window.addEventListener("online", () => {
+    if (currentOrderState) refreshActiveOrderOnce(currentOrderState);
+  });
+
   if (!document.getElementById("cb-spin-style")) {
     const st = document.createElement("style");
     st.id = "cb-spin-style";
@@ -218,11 +426,77 @@
     }
   }
 
-  // Immediately send request on tap — zero inputs, zero phone/email/UTR/QR!
-  window.__cbOpenCheckout = async function (items, clearCartOnSave) {
+  async function submitCheckout(itemPayload, clearCartOnSave, idempotencyKey) {
+    if (sendInFlight) return;
+    sendInFlight = true;
     stopWatchingOrder();
     orderFooter.hidden = true;
 
+    const est = computeComboPricing(itemPayload);
+    orderTitle.textContent = "Sending Request...";
+    orderSubtitle.textContent = "";
+    renderOrderItems(itemPayload, est.total, est.subtotal, est.discountAmount);
+    checkoutRoot.innerHTML = `
+      <div class="cb-note" style="text-align:center;padding:20px 14px;margin-top:8px;">
+        <div style="width:24px;height:24px;border:3px solid rgba(255,255,255,0.35);border-top-color:#fff;border-radius:50%;margin:0 auto 10px;animation:cbSpin 0.8s linear infinite;"></div>
+        Sending your order request to Campus Bites...
+      </div>
+    `;
+
+    try {
+      const res = await callStoreApi({
+        action: "send-request",
+        idempotency_key: idempotencyKey,
+        device_id: getDeviceId(),
+        items: itemPayload.map((it) => ({
+          slug: it.slug,
+          product_id: it.product_id,
+          quantity: it.quantity,
+        })),
+      });
+
+      savePendingCheckout(null);
+      if (clearCartOnSave) store.clearCart();
+
+      const state = {
+        order_id: res.order.id,
+        order_no: res.order.order_no,
+        items: res.order.items,
+        subtotal: res.order.subtotal,
+        discount_amount: res.order.discount_amount,
+        total: res.order.total,
+        status: res.order.status,
+        client_token: res.client_token,
+      };
+      isOfflineRetrying = false;
+      saveActiveOrder(state);
+      renderOrderStatus(state);
+      watchOrderRealtime(state);
+    } catch (err) {
+      // Clear idempotency key only on definitive client rejection (4xx excluding 408/429 conflicts)
+      // On network/5xx errors, KEEP the exact same idempotency_key so Try Again never duplicates!
+      if (err.status >= 400 && err.status < 500 && err.status !== 408) {
+        savePendingCheckout(null);
+      }
+
+      orderTitle.textContent = "Could Not Send Request";
+      checkoutRoot.innerHTML = `
+        <div class="cb-note err" style="margin-top:8px;">${esc(err.message)}</div>
+        <button class="cart-checkout-btn" id="cb-retry-send" type="button" style="margin-top:12px;">Try Again</button>
+      `;
+      document.getElementById("cb-retry-send")?.addEventListener("click", () => {
+        // Reuse the SAME idempotencyKey on retry so duplicate orders are impossible.
+        const nextKey = err.status >= 400 && err.status < 500 ? generateUuid() : idempotencyKey;
+        savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey: nextKey });
+        submitCheckout(itemPayload, clearCartOnSave, nextKey);
+      });
+    } finally {
+      sendInFlight = false;
+    }
+  }
+
+  // Immediately send request on tap — zero inputs, zero phone/email/UTR/QR!
+  window.__cbOpenCheckout = async function (items, clearCartOnSave) {
     const itemPayload = items.map(({ index, count }) => {
       const slide = store.SLIDES[index];
       return {
@@ -234,64 +508,44 @@
         line_total: slide.unitPrice * count,
       };
     });
-    const estTotal = itemPayload.reduce((a, it) => a + it.line_total, 0);
 
-    orderTitle.textContent = "Sending Request...";
-    orderSubtitle.textContent = "";
-    renderOrderItems(itemPayload, estTotal);
-    checkoutRoot.innerHTML = `
-      <div class="cb-note" style="text-align:center;padding:20px 14px;margin-top:8px;">
-        <div style="width:24px;height:24px;border:3px solid rgba(255,255,255,0.35);border-top-color:#fff;border-radius:50%;margin:0 auto 10px;animation:cbSpin 0.8s linear infinite;"></div>
-        Sending your order request to Campus Bites...
-      </div>
-    `;
+    // If the user is retrying the exact same cart after a failed network send,
+    // reuse its idempotency_key so a duplicate order is never created.
+    const cartSig = JSON.stringify(itemPayload.map((i) => [i.slug, i.quantity]));
+    const pending = loadPendingCheckout();
+    const pendingSig = pending?.itemPayload
+      ? JSON.stringify(pending.itemPayload.map((i) => [i.slug, i.quantity]))
+      : null;
 
-    try {
-      const res = await callStoreApi({
-        action: "send-request",
-        items: itemPayload.map((it) => ({
-          slug: it.slug,
-          product_id: it.product_id,
-          quantity: it.quantity,
-        })),
-      });
+    const idempotencyKey =
+      pending?.idempotencyKey && pendingSig === cartSig ? pending.idempotencyKey : generateUuid();
 
-      if (clearCartOnSave) store.clearCart();
-
-      const state = {
-        order_id: res.order.id,
-        order_no: res.order.order_no,
-        items: res.order.items,
-        total: res.order.total,
-        status: res.order.status,
-        client_token: res.client_token,
-      };
-      saveActiveOrder(state);
-      renderOrderStatus(state);
-      watchOrderRealtime(state);
-    } catch (err) {
-      orderTitle.textContent = "Could Not Send Request";
-      checkoutRoot.innerHTML = `
-        <div class="cb-note err" style="margin-top:8px;">${esc(err.message)}</div>
-        <button class="cart-checkout-btn" id="cb-retry-send" type="button" style="margin-top:12px;">Try Again</button>
-      `;
-      document.getElementById("cb-retry-send")?.addEventListener("click", () => {
-        window.__cbOpenCheckout(items, clearCartOnSave);
-      });
-    }
+    savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey });
+    await submitCheckout(itemPayload, clearCartOnSave, idempotencyKey);
   };
 
-  // Boot: load live product prices & resume any pending/accepted order on refresh
+  // Boot: load live product prices & resume any pending/accepted order WITHOUT wiping it on network errors
   (async () => {
     await loadProducts();
     const existing = loadActiveOrder();
     if (!existing) return;
+
+    // Immediately show saved state if pending/accepted so refresh never loses it
+    if (existing.status === "pending" || existing.status === "accepted") {
+      currentOrderState = existing;
+      renderOrderStatus(existing);
+      store.openOrderModalWindow();
+      watchOrderRealtime(existing);
+    }
+
     try {
       const fresh = await callStoreApi({
         action: "order-status",
         client_token: existing.client_token,
       });
+      isOfflineRetrying = false;
       if (!fresh?.order) {
+        stopWatchingOrder();
         saveActiveOrder(null);
         return;
       }
@@ -299,6 +553,8 @@
         order_id: fresh.order.id,
         order_no: fresh.order.order_no,
         items: fresh.order.items,
+        subtotal: fresh.order.subtotal,
+        discount_amount: fresh.order.discount_amount,
         total: fresh.order.total,
         status: fresh.order.status,
         client_token: existing.client_token,
@@ -307,13 +563,25 @@
         saveActiveOrder(state);
         renderOrderStatus(state);
         store.openOrderModalWindow();
-        if (state.status === "pending") watchOrderRealtime(state);
-        else watchOrderRealtime(state);
+        watchOrderRealtime(state);
       } else {
+        stopWatchingOrder();
         saveActiveOrder(null);
+        store.closeAllDrawers();
       }
-    } catch {
-      saveActiveOrder(null);
+    } catch (err) {
+      if (err.status === 404) {
+        stopWatchingOrder();
+        saveActiveOrder(null);
+        store.closeAllDrawers();
+        return;
+      }
+      // Network/transient failure: KEEP existing saved order in localStorage and keep retrying!
+      isOfflineRetrying = true;
+      currentOrderState = existing;
+      renderOrderStatus(existing);
+      store.openOrderModalWindow();
+      watchOrderRealtime(existing);
     }
   })();
 })();
