@@ -2161,12 +2161,6 @@
     </nav>
 
     <div class="icons">
-      <button class="ic user" id="account-btn" type="button" aria-label="Account and orders">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="8" r="4"></circle>
-          <path d="M4 20c0-3.6 3.6-6 8-6s8 2.4 8 6"></path>
-        </svg>
-      </button>
       <button class="ic cart" type="button" aria-label="Basket, 0 items">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3.5 9h17l-1.6 10.2a1.5 1.5 0 0 1-1.5 1.3H6.6a1.5 1.5 0 0 1-1.5-1.3z"></path>
@@ -2209,7 +2203,7 @@
         </div>
         <div class="actions">
           <button class="cta secondary" id="add-to-cart" type="button">Add to Cart</button>
-          <button class="cta" id="buy-now" type="button">Buy Now</button>
+          <button class="cta" id="buy-now" type="button">Send Request</button>
         </div>
       </div>
 
@@ -2277,49 +2271,31 @@
             <span>Total</span>
             <span id="cart-total">₹0</span>
           </div>
-          <button class="cart-checkout-btn" id="cart-checkout" type="button">Buy Now</button>
+          <button class="cart-checkout-btn" id="cart-checkout" type="button">Send Request</button>
         </div>
       </div>
     </div>
 
-    <div class="menu-drawer" id="order-modal" aria-hidden="true" role="dialog" aria-label="Order Summary">
+    <div class="menu-drawer" id="order-modal" aria-hidden="true" role="dialog" aria-label="Order Status">
       <div class="menu-panel">
         <div class="menu-head">
-          <h2 class="menu-title" id="order-title">Checkout</h2>
-          <button class="menu-close" id="order-close" type="button" aria-label="Close order summary">×</button>
+          <h2 class="menu-title" id="order-title">Order Request</h2>
+          <button class="menu-close" id="order-close" type="button" aria-label="Close order status">×</button>
         </div>
-        <p class="order-subtitle" id="order-subtitle">Review your items and enter delivery details:</p>
+        <p class="order-subtitle" id="order-subtitle"></p>
         <div class="order-list" id="order-list"></div>
         <div id="checkout-dynamic-root"></div>
-        <div class="cart-footer" id="order-default-footer">
+        <div class="cart-footer" id="order-default-footer" hidden>
           <div class="cart-total-row">
-            <span>Subtotal</span>
-            <span id="order-subtotal">₹0</span>
-          </div>
-          <div class="cart-total-row" id="order-delivery-row" style="font-size:14px;opacity:0.9;">
-            <span>Delivery Charge</span>
-            <span id="order-delivery">₹0</span>
-          </div>
-          <div class="cart-total-row">
-            <span>Total Amount</span>
+            <span>Total</span>
             <span id="order-total">₹0</span>
           </div>
-          <div class="order-actions" id="order-actions">
-            <a class="cart-checkout-btn" id="order-done" href="#" style="display:grid;place-items:center;" hidden>Pay Here (UPI)</a>
-            <button class="cart-checkout-btn secondary" id="order-counter" type="button" hidden>Pay at Counter</button>
+          <div class="order-actions" id="order-actions" hidden>
+            <a class="cart-checkout-btn" id="order-done" href="#" hidden></a>
+            <button class="cart-checkout-btn secondary" id="order-counter" type="button" hidden></button>
           </div>
           <button class="cart-checkout-btn" id="order-confirm-done" type="button" hidden>Done</button>
         </div>
-      </div>
-    </div>
-
-    <div class="menu-drawer" id="auth-drawer" aria-hidden="true" role="dialog" aria-label="Customer Account">
-      <div class="menu-panel">
-        <div class="menu-head">
-          <h2 class="menu-title" id="auth-drawer-title">Account</h2>
-          <button class="menu-close" id="auth-close" type="button" aria-label="Close account">×</button>
-        </div>
-        <div id="auth-drawer-body"></div>
       </div>
     </div>
   </main>
@@ -2938,12 +2914,10 @@
       }
 
       function syncBodyScrollLock() {
-        const authDrawer = document.getElementById("auth-drawer");
         const anyOpen =
           menuDrawer.classList.contains("open") ||
           cartDrawer.classList.contains("open") ||
-          orderModal.classList.contains("open") ||
-          Boolean(authDrawer && authDrawer.classList.contains("open"));
+          orderModal.classList.contains("open");
         root.classList.toggle("drawer-open", anyOpen);
       }
 
@@ -3031,14 +3005,14 @@
         clearAuto();
         const orderCount = cart.get(cur) || 1;
         buyNowBtn.classList.add("ordering");
-        buyNowBtn.textContent = "Ordering...";
+        buyNowBtn.textContent = "Sending...";
         if (buyTimer !== null) clearTimeout(buyTimer);
         buyTimer = setTimeout(() => {
           buyNowBtn.classList.remove("ordering");
-          buyNowBtn.textContent = "Buy Now";
+          buyNowBtn.textContent = "Send Request";
           buyTimer = null;
           openOrderModal([{ index: cur, count: orderCount }], false);
-        }, 260);
+        }, 200);
       });
 
       cartBtn.addEventListener("click", openCart);
@@ -3202,8 +3176,13 @@
           closeCart(true);
           orderModal.classList.remove("open");
           orderModal.setAttribute("aria-hidden", "true");
-          const ad = document.getElementById("auth-drawer");
-          if (ad) { ad.classList.remove("open"); ad.setAttribute("aria-hidden", "true"); }
+          syncBodyScrollLock();
+        },
+        openOrderModalWindow() {
+          closeMenu(true);
+          closeCart(true);
+          orderModal.classList.add("open");
+          orderModal.setAttribute("aria-hidden", "false");
           syncBodyScrollLock();
         },
         syncBodyScrollLock,
@@ -3213,7 +3192,6 @@
     })();
   </script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js"></script>
-  <script src="/admin/assets/config.js"></script>
   <script src="/storefront-supabase.js"></script>
 
 
