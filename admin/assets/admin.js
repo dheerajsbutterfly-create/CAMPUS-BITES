@@ -148,7 +148,8 @@
     try {
       if (navigator.vibrate) navigator.vibrate([220, 100, 220]);
     } catch {}
-    toast(`New Order Request #${order.order_no ?? order.id} (${money(order.total ?? order.total_amount)})!`);
+    const cname = order.customer_name && order.customer_name !== "Guest" ? ` from ${order.customer_name}` : "";
+    toast(`New Order #${order.order_no ?? order.id}${cname} (${money(order.total ?? order.total_amount)})!`);
   }
 
   function toast(msg, isError = false) {
@@ -248,7 +249,7 @@
     }
 
     openModal(
-      `Collect Payment — Order #${order.order_no}`,
+      `Collect Payment — Order #${order.order_no}${order.customer_name && order.customer_name !== "Guest" ? ` (${order.customer_name})` : ""}`,
       `
         <div class="qr-modal-box">
           <div class="qr-amount">${money(order.total)}</div>
@@ -366,6 +367,7 @@
                           ${statusBadge(o.status)}
                         </div>
                       </div>
+                      <div style="font-size:14px;font-weight:700;color:var(--text);">${esc(o.customer_name || "Guest")}</div>
                       <div style="font-size:12px;color:var(--muted);">${esc(fmtTime(o.created_at))}</div>
                       <div class="order-items-box">
                         ${items.length === 0

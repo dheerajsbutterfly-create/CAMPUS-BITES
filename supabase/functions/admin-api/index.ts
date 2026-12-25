@@ -463,7 +463,7 @@ Deno.serve(async (req: Request) => {
         .from("orders")
         .update(patch)
         .eq("id", orderId)
-        .select("id, order_no, items, subtotal, discount_amount, total, status, created_at, archived_at, client_token")
+        .select("id, order_no, customer_name, items, subtotal, discount_amount, total, status, created_at, archived_at, client_token")
         .single();
 
       if (error || !updated) return json({ error: error?.message ?? "Order not found" }, 400);
@@ -498,6 +498,7 @@ Deno.serve(async (req: Request) => {
         order: {
           id: updated.id,
           order_no: updated.order_no,
+          customer_name: updated.customer_name || "Guest",
           items: updated.items,
           subtotal: Number(updated.subtotal ?? updated.total ?? 0),
           discount_amount: Number(updated.discount_amount ?? 0),

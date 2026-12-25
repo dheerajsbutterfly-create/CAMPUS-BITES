@@ -79,6 +79,7 @@ function serializeOrder(orderRow: Record<string, unknown>) {
   return {
     id: orderRow.id,
     order_no: orderRow.order_no,
+    customer_name: String(orderRow.customer_name || "Guest"),
     items: orderRow.items,
     subtotal,
     discount_amount: discountAmount,
@@ -87,6 +88,11 @@ function serializeOrder(orderRow: Record<string, unknown>) {
     status: orderRow.status,
     created_at: orderRow.created_at,
   };
+}
+
+function sanitizeCustomerName(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/[\x00-\x1F\x7F]/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
 }
 
 async function checkRateLimit(
@@ -165,6 +171,11 @@ Deno.serve(async (req: Request) => {
         return json({ error: "Your cart is empty." }, 400);
       }
 
+      const customerName = sanitizeCustomerName(body?.customer_name);
+      if (!customerName) {
+        return json({ error: "Please enter your name before sending the request." }, 400);
+      }
+
       const rawIdemKey = typeof body?.idempotency_key === "string" ? body.idempotency_key.trim() : "";
       const idempotencyKey = UUID_RE.test(rawIdemKey) ? rawIdemKey : null;
 
@@ -173,7 +184,7 @@ Deno.serve(async (req: Request) => {
       if (idempotencyKey) {
         const { data: existing } = await adminClient
           .from("orders")
-          .select("id, order_no, items, subtotal, discount_amount, total, total_amount, status, created_at, client_token")
+          .select("id, order_no, customer_name, items, subtotal, discount_amount, total, total_amount, status, created_at, client_token")
           .eq("idempotency_key", idempotencyKey)
           .maybeSingle();
 
@@ -268,7 +279,7 @@ Deno.serve(async (req: Request) => {
       const clientToken = crypto.randomUUID();
 
       const insertPayload: Record<string, unknown> = {
-        customer_name: "Guest",
+        customer_name: customerName,
         items: orderItems,
         subtotal,
         discount_amount: discountAmount,
@@ -287,14 +298,14 @@ Deno.serve(async (req: Request) => {
       const { data: orderRow, error: ordErr } = await adminClient
         .from("orders")
         .insert(insertPayload)
-        .select("id, order_no, items, subtotal, discount_amount, total, total_amount, status, created_at, client_token")
+        .select("id, order_no, customer_name, items, subtotal, discount_amount, total, total_amount, status, created_at, client_token")
         .single();
 
       // Handle concurrent duplicate retry race condition on idempotency_key
       if (ordErr && ordErr.code === "23505" && idempotencyKey) {
         const { data: winner } = await adminClient
           .from("orders")
-          .select("id, order_no, items, subtotal, discount_amount, total, total_amount, status, created_at, client_token")
+          .select("id, order_no, customer_name, items, subtotal, discount_amount, total, total_amount, status, created_at, client_token")
           .eq("idempotency_key", idempotencyKey)
           .maybeSingle();
         if (winner) {
@@ -348,7 +359,7 @@ Deno.serve(async (req: Request) => {
 
       const { data: orderRow, error } = await adminClient
         .from("orders")
-        .select("id, order_no, items, subtotal, discount_amount, total, total_amount, status, created_at")
+        .select("id, order_no, customer_name, items, subtotal, discount_amount, total, total_amount, status, created_at")
         .eq("client_token", token)
         .maybeSingle();
 
@@ -376,7 +387,7 @@ Deno.serve(async (req: Request) => {
         })
         .eq("client_token", token)
         .eq("status", "pending")
-        .select("id, order_no, items, subtotal, discount_amount, total, total_amount, status, created_at")
+        .select("id, order_no, customer_name, items, subtotal, discount_amount, total, total_amount, status, created_at")
         .maybeSingle();
 
       if (error) return json({ error: error.message }, 500);

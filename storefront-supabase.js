@@ -4,6 +4,7 @@
   const ACTIVE_ORDER_KEY = "campus_bites_active_order_v1";
   const PENDING_CHECKOUT_KEY = "campus_bites_pending_checkout_v1";
   const DEVICE_ID_KEY = "campus_bites_device_id_v1";
+  const CUSTOMER_NAME_KEY = "campus_bites_customer_name_v1";
 
   const store = window.__cbStore;
   if (!store || !window.supabase) return;
@@ -206,9 +207,24 @@
     if (el) el.hidden = !isOfflineRetrying;
   }
 
+  function loadSavedCustomerName() {
+    try {
+      return (localStorage.getItem(CUSTOMER_NAME_KEY) || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  function saveCustomerName(name) {
+    try {
+      if (name) localStorage.setItem(CUSTOMER_NAME_KEY, name);
+    } catch {}
+  }
+
   // Strictly NO QR code, NO UPI ID, NO phone/email/UTR anywhere on customer screens!
   function renderOrderStatus(state) {
     const orderNo = state.order_no;
+    const customerName = String(state.customer_name || "").trim();
     const status = String(state.status || "pending").toLowerCase();
     orderFooter.hidden = true;
     renderOrderItems(state.items, state.total, state.subtotal, state.discount_amount);
@@ -219,9 +235,11 @@
       </div>
     `;
 
+    const nameSub = customerName ? `Name: ${customerName}` : "";
+
     if (status === "pending") {
       orderTitle.textContent = orderNo ? `Order #${orderNo}` : "Saved Order";
-      orderSubtitle.textContent = "";
+      orderSubtitle.textContent = nameSub;
       checkoutRoot.innerHTML = `
         <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;">
           <div style="width:28px;height:28px;border:3px solid rgba(255,255,255,0.35);border-top-color:#fff;border-radius:50%;margin:0 auto 12px;animation:cbSpin 0.8s linear infinite;"></div>
@@ -237,17 +255,17 @@
       }
     } else if (status === "accepted") {
       orderTitle.textContent = `Order #${orderNo} Accepted`;
-      orderSubtitle.textContent = "";
+      orderSubtitle.textContent = nameSub;
       checkoutRoot.innerHTML = `
         <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;background:rgba(16,185,129,0.28);border-color:rgba(167,243,208,0.65);">
-          <strong style="display:block;font-size:16px;line-height:1.45;">Order accepted. Your order number is #${esc(orderNo)}. Please pay at the counter.</strong>
+          <strong style="display:block;font-size:16px;line-height:1.45;">Order accepted${customerName ? `, ${esc(customerName)}` : ""}. Your order number is #${esc(orderNo)}. Please pay at the counter.</strong>
         </div>
         ${offlineBanner}
         <button class="cart-checkout-btn" id="cb-new-order" type="button" style="margin-top:14px;">Start New Order</button>
       `;
     } else if (status === "rejected") {
       orderTitle.textContent = `Order #${orderNo}`;
-      orderSubtitle.textContent = "";
+      orderSubtitle.textContent = nameSub;
       checkoutRoot.innerHTML = `
         <div class="cb-note err" style="text-align:center;padding:22px 14px;margin-top:8px;">
           <strong style="display:block;font-size:15.5px;line-height:1.45;">Sorry, this order was not accepted.</strong>
@@ -256,7 +274,7 @@
       `;
     } else if (status === "cancelled") {
       orderTitle.textContent = `Order #${orderNo} Cancelled`;
-      orderSubtitle.textContent = "";
+      orderSubtitle.textContent = nameSub;
       checkoutRoot.innerHTML = `
         <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;">
           <strong style="display:block;font-size:15.5px;line-height:1.45;">Your order was cancelled.</strong>
@@ -265,10 +283,10 @@
       `;
     } else if (status === "paid") {
       orderTitle.textContent = `Order #${orderNo} Paid`;
-      orderSubtitle.textContent = "";
+      orderSubtitle.textContent = nameSub;
       checkoutRoot.innerHTML = `
         <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;background:rgba(16,185,129,0.34);border-color:rgba(167,243,208,0.75);">
-          <strong style="display:block;font-size:16px;">Order #${esc(orderNo)} paid. Thank you!</strong>
+          <strong style="display:block;font-size:16px;">Order #${esc(orderNo)} paid. Thank you${customerName ? `, ${esc(customerName)}` : ""}!</strong>
         </div>
         <button class="cart-checkout-btn" id="cb-new-order" type="button" style="margin-top:14px;">Start New Order</button>
       `;
@@ -330,6 +348,7 @@
       ...currentOrderState,
       order_id: order.id ?? currentOrderState.order_id,
       order_no: order.order_no ?? currentOrderState.order_no,
+      customer_name: order.customer_name ?? currentOrderState.customer_name,
       items: order.items ?? currentOrderState.items,
       subtotal: order.subtotal ?? currentOrderState.subtotal,
       discount_amount: order.discount_amount ?? currentOrderState.discount_amount,
@@ -426,7 +445,7 @@
     }
   }
 
-  async function submitCheckout(itemPayload, clearCartOnSave, idempotencyKey) {
+  async function submitCheckout(itemPayload, clearCartOnSave, idempotencyKey, customerName) {
     if (sendInFlight) return;
     sendInFlight = true;
     stopWatchingOrder();
@@ -434,7 +453,7 @@
 
     const est = computeComboPricing(itemPayload);
     orderTitle.textContent = "Sending Request...";
-    orderSubtitle.textContent = "";
+    orderSubtitle.textContent = customerName ? `Name: ${customerName}` : "";
     renderOrderItems(itemPayload, est.total, est.subtotal, est.discountAmount);
     checkoutRoot.innerHTML = `
       <div class="cb-note" style="text-align:center;padding:20px 14px;margin-top:8px;">
@@ -446,6 +465,7 @@
     try {
       const res = await callStoreApi({
         action: "send-request",
+        customer_name: customerName,
         idempotency_key: idempotencyKey,
         device_id: getDeviceId(),
         items: itemPayload.map((it) => ({
@@ -461,6 +481,7 @@
       const state = {
         order_id: res.order.id,
         order_no: res.order.order_no,
+        customer_name: res.order.customer_name || customerName,
         items: res.order.items,
         subtotal: res.order.subtotal,
         discount_amount: res.order.discount_amount,
@@ -487,15 +508,63 @@
       document.getElementById("cb-retry-send")?.addEventListener("click", () => {
         // Reuse the SAME idempotencyKey on retry so duplicate orders are impossible.
         const nextKey = err.status >= 400 && err.status < 500 ? generateUuid() : idempotencyKey;
-        savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey: nextKey });
-        submitCheckout(itemPayload, clearCartOnSave, nextKey);
+        savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey: nextKey, customerName });
+        submitCheckout(itemPayload, clearCartOnSave, nextKey, customerName);
       });
     } finally {
       sendInFlight = false;
     }
   }
 
-  // Immediately send request on tap — zero inputs, zero phone/email/UTR/QR!
+  // Ask ONLY for customer's name when they tap "Send Request" (no phone, email, UTR, or QR!)
+  function showNamePrompt(itemPayload, clearCartOnSave, idempotencyKey) {
+    stopWatchingOrder();
+    orderFooter.hidden = true;
+    const est = computeComboPricing(itemPayload);
+    const savedName = loadSavedCustomerName();
+
+    orderTitle.textContent = "Your Name";
+    orderSubtitle.textContent = "Enter your name so we can call you when your order is ready.";
+    renderOrderItems(itemPayload, est.total, est.subtotal, est.discountAmount);
+    checkoutRoot.innerHTML = `
+      <form id="cb-name-form" class="cb-form" novalidate style="margin-top:10px;">
+        <div class="cb-field">
+          <label for="cb-customer-name">Customer Name</label>
+          <input class="cb-input" id="cb-customer-name" type="text" maxlength="60" autocomplete="name" placeholder="Enter your name" value="${esc(savedName)}" required>
+        </div>
+        <div id="cb-name-error" class="cb-note err" hidden style="padding:8px 10px;"></div>
+        <button class="cart-checkout-btn" id="cb-name-submit" type="submit" style="margin-top:4px;">Send Request</button>
+      </form>
+    `;
+
+    const input = document.getElementById("cb-customer-name");
+    const errEl = document.getElementById("cb-name-error");
+    const form = document.getElementById("cb-name-form");
+    setTimeout(() => {
+      try {
+        input?.focus();
+      } catch {}
+    }, 60);
+
+    form?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = String(input?.value || "").replace(/\s+/g, " ").trim().slice(0, 60);
+      if (!name) {
+        if (errEl) {
+          errEl.textContent = "Please enter your name.";
+          errEl.hidden = false;
+        }
+        input?.focus();
+        return;
+      }
+      if (errEl) errEl.hidden = true;
+      saveCustomerName(name);
+      savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey, customerName: name });
+      await submitCheckout(itemPayload, clearCartOnSave, idempotencyKey, name);
+    });
+  }
+
+  // Ask customer's name when they tap Send Request — no phone/email/UTR/QR!
   window.__cbOpenCheckout = async function (items, clearCartOnSave) {
     const itemPayload = items.map(({ index, count }) => {
       const slide = store.SLIDES[index];
@@ -521,7 +590,7 @@
       pending?.idempotencyKey && pendingSig === cartSig ? pending.idempotencyKey : generateUuid();
 
     savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey });
-    await submitCheckout(itemPayload, clearCartOnSave, idempotencyKey);
+    showNamePrompt(itemPayload, clearCartOnSave, idempotencyKey);
   };
 
   // Boot: load live product prices & resume any pending/accepted order WITHOUT wiping it on network errors
@@ -552,6 +621,7 @@
       const state = {
         order_id: fresh.order.id,
         order_no: fresh.order.order_no,
+        customer_name: fresh.order.customer_name || existing.customer_name,
         items: fresh.order.items,
         subtotal: fresh.order.subtotal,
         discount_amount: fresh.order.discount_amount,
