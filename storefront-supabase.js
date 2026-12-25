@@ -225,6 +225,8 @@
   function renderOrderStatus(state) {
     const orderNo = state.order_no;
     const customerName = String(state.customer_name || "").trim();
+    const isCash = String(state.payment_method || "PAY_AT_COUNTER").toUpperCase() !== "UPI";
+    const payLabel = isCash ? "Cash at Counter" : "UPI at Counter";
     const status = String(state.status || "pending").toLowerCase();
     orderFooter.hidden = true;
     renderOrderItems(state.items, state.total, state.subtotal, state.discount_amount);
@@ -235,7 +237,7 @@
       </div>
     `;
 
-    const nameSub = customerName ? `Name: ${customerName}` : "";
+    const nameSub = customerName ? `${customerName} · ${payLabel}` : payLabel;
 
     if (status === "pending") {
       orderTitle.textContent = orderNo ? `Order #${orderNo}` : "Saved Order";
@@ -244,7 +246,7 @@
         <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;">
           <div style="width:28px;height:28px;border:3px solid rgba(255,255,255,0.35);border-top-color:#fff;border-radius:50%;margin:0 auto 12px;animation:cbSpin 0.8s linear infinite;"></div>
           <strong style="display:block;font-size:15px;">Waiting for the stall to accept your order...</strong>
-          <span style="display:block;font-size:12.5px;opacity:0.85;margin-top:6px;">This screen updates automatically.</span>
+          <span style="display:block;font-size:12.5px;opacity:0.85;margin-top:6px;">Payment: ${esc(payLabel)}. This screen updates automatically.</span>
         </div>
         ${offlineBanner}
         <button id="cb-cancel-order" type="button" style="width:100%;margin-top:12px;padding:11px 16px;border-radius:14px;border:1px solid rgba(255,255,255,0.45);background:rgba(0,0,0,0.16);color:#fff;font-size:13.5px;font-weight:600;cursor:pointer;">Cancel Order</button>
@@ -256,9 +258,12 @@
     } else if (status === "accepted") {
       orderTitle.textContent = `Order #${orderNo} Accepted`;
       orderSubtitle.textContent = nameSub;
+      const payMsg = isCash
+        ? `Please pay ${money(state.total)} cash at the counter.`
+        : `Please pay ${money(state.total)} via UPI at the counter.`;
       checkoutRoot.innerHTML = `
         <div class="cb-note" style="text-align:center;padding:22px 14px;margin-top:8px;background:rgba(16,185,129,0.28);border-color:rgba(167,243,208,0.65);">
-          <strong style="display:block;font-size:16px;line-height:1.45;">Order accepted${customerName ? `, ${esc(customerName)}` : ""}. Your order number is #${esc(orderNo)}. Please pay at the counter.</strong>
+          <strong style="display:block;font-size:16px;line-height:1.45;">Order accepted${customerName ? `, ${esc(customerName)}` : ""}. Your order number is #${esc(orderNo)}. ${esc(payMsg)}</strong>
         </div>
         ${offlineBanner}
         <button class="cart-checkout-btn" id="cb-new-order" type="button" style="margin-top:14px;">Start New Order</button>
@@ -349,6 +354,7 @@
       order_id: order.id ?? currentOrderState.order_id,
       order_no: order.order_no ?? currentOrderState.order_no,
       customer_name: order.customer_name ?? currentOrderState.customer_name,
+      payment_method: order.payment_method ?? currentOrderState.payment_method,
       items: order.items ?? currentOrderState.items,
       subtotal: order.subtotal ?? currentOrderState.subtotal,
       discount_amount: order.discount_amount ?? currentOrderState.discount_amount,
@@ -445,15 +451,16 @@
     }
   }
 
-  async function submitCheckout(itemPayload, clearCartOnSave, idempotencyKey, customerName) {
+  async function submitCheckout(itemPayload, clearCartOnSave, idempotencyKey, customerName, paymentMethod) {
     if (sendInFlight) return;
     sendInFlight = true;
     stopWatchingOrder();
     orderFooter.hidden = true;
 
+    const method = paymentMethod === "UPI" ? "UPI" : "PAY_AT_COUNTER";
     const est = computeComboPricing(itemPayload);
     orderTitle.textContent = "Sending Request...";
-    orderSubtitle.textContent = customerName ? `Name: ${customerName}` : "";
+    orderSubtitle.textContent = `${customerName} · ${method === "UPI" ? "UPI at Counter" : "Cash at Counter"}`;
     renderOrderItems(itemPayload, est.total, est.subtotal, est.discountAmount);
     checkoutRoot.innerHTML = `
       <div class="cb-note" style="text-align:center;padding:20px 14px;margin-top:8px;">
@@ -466,6 +473,7 @@
       const res = await callStoreApi({
         action: "send-request",
         customer_name: customerName,
+        payment_method: method,
         idempotency_key: idempotencyKey,
         device_id: getDeviceId(),
         items: itemPayload.map((it) => ({
@@ -482,6 +490,7 @@
         order_id: res.order.id,
         order_no: res.order.order_no,
         customer_name: res.order.customer_name || customerName,
+        payment_method: res.order.payment_method || method,
         items: res.order.items,
         subtotal: res.order.subtotal,
         discount_amount: res.order.discount_amount,
@@ -508,23 +517,24 @@
       document.getElementById("cb-retry-send")?.addEventListener("click", () => {
         // Reuse the SAME idempotencyKey on retry so duplicate orders are impossible.
         const nextKey = err.status >= 400 && err.status < 500 ? generateUuid() : idempotencyKey;
-        savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey: nextKey, customerName });
-        submitCheckout(itemPayload, clearCartOnSave, nextKey, customerName);
+        savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey: nextKey, customerName, paymentMethod: method });
+        submitCheckout(itemPayload, clearCartOnSave, nextKey, customerName, method);
       });
     } finally {
       sendInFlight = false;
     }
   }
 
-  // Ask ONLY for customer's name when they tap "Send Request" (no phone, email, UTR, or QR!)
+  // Ask customer's name + payment choice (Cash at Counter or UPI at Counter)
+  // Strictly NO phone, email, UTR, QR code, or UPI ID on customer screens!
   function showNamePrompt(itemPayload, clearCartOnSave, idempotencyKey) {
     stopWatchingOrder();
     orderFooter.hidden = true;
     const est = computeComboPricing(itemPayload);
     const savedName = loadSavedCustomerName();
 
-    orderTitle.textContent = "Your Name";
-    orderSubtitle.textContent = "Enter your name so we can call you when your order is ready.";
+    orderTitle.textContent = "Your Details";
+    orderSubtitle.textContent = "Enter your name and choose how you will pay.";
     renderOrderItems(itemPayload, est.total, est.subtotal, est.discountAmount);
     checkoutRoot.innerHTML = `
       <form id="cb-name-form" class="cb-form" novalidate style="margin-top:10px;">
@@ -533,7 +543,10 @@
           <input class="cb-input" id="cb-customer-name" type="text" maxlength="60" autocomplete="name" placeholder="Enter your name" value="${esc(savedName)}" required>
         </div>
         <div id="cb-name-error" class="cb-note err" hidden style="padding:8px 10px;"></div>
-        <button class="cart-checkout-btn" id="cb-name-submit" type="submit" style="margin-top:4px;">Send Request</button>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+          <button class="cart-checkout-btn" id="cb-pay-cash" type="button" data-method="PAY_AT_COUNTER">Pay at Counter (Cash)</button>
+          <button class="cart-checkout-btn secondary" id="cb-pay-upi" type="button" data-method="UPI">Pay with UPI (at Counter)</button>
+        </div>
       </form>
     `;
 
@@ -546,8 +559,7 @@
       } catch {}
     }, 60);
 
-    form?.addEventListener("submit", async (e) => {
-      e.preventDefault();
+    async function handleChoose(method) {
       const name = String(input?.value || "").replace(/\s+/g, " ").trim().slice(0, 60);
       if (!name) {
         if (errEl) {
@@ -559,8 +571,15 @@
       }
       if (errEl) errEl.hidden = true;
       saveCustomerName(name);
-      savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey, customerName: name });
-      await submitCheckout(itemPayload, clearCartOnSave, idempotencyKey, name);
+      savePendingCheckout({ itemPayload, clearCartOnSave, idempotencyKey, customerName: name, paymentMethod: method });
+      await submitCheckout(itemPayload, clearCartOnSave, idempotencyKey, name, method);
+    }
+
+    document.getElementById("cb-pay-cash")?.addEventListener("click", () => handleChoose("PAY_AT_COUNTER"));
+    document.getElementById("cb-pay-upi")?.addEventListener("click", () => handleChoose("UPI"));
+    form?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      handleChoose("PAY_AT_COUNTER");
     });
   }
 
@@ -622,6 +641,7 @@
         order_id: fresh.order.id,
         order_no: fresh.order.order_no,
         customer_name: fresh.order.customer_name || existing.customer_name,
+        payment_method: fresh.order.payment_method || existing.payment_method || "PAY_AT_COUNTER",
         items: fresh.order.items,
         subtotal: fresh.order.subtotal,
         discount_amount: fresh.order.discount_amount,

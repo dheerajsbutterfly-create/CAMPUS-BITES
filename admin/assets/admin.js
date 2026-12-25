@@ -149,7 +149,8 @@
       if (navigator.vibrate) navigator.vibrate([220, 100, 220]);
     } catch {}
     const cname = order.customer_name && order.customer_name !== "Guest" ? ` from ${order.customer_name}` : "";
-    toast(`New Order #${order.order_no ?? order.id}${cname} (${money(order.total ?? order.total_amount)})!`);
+    const pmode = String(order.payment_method || "PAY_AT_COUNTER").toUpperCase() === "UPI" ? "UPI" : "Cash";
+    toast(`New Order #${order.order_no ?? order.id}${cname} • ${pmode} (${money(order.total ?? order.total_amount)})!`);
   }
 
   function toast(msg, isError = false) {
@@ -224,6 +225,48 @@
     document.getElementById("modal-close").addEventListener("click", closeModal);
     document.getElementById("modal-backdrop").addEventListener("click", (e) => {
       if (e.target.id === "modal-backdrop") closeModal();
+    });
+  }
+
+  // For Cash (PAY_AT_COUNTER) orders, show Collect Cash prompt with optional UPI QR switch
+  function openCollectCashModal(order, upiOverride) {
+    const cname = order.customer_name && order.customer_name !== "Guest" ? ` (${order.customer_name})` : "";
+    openModal(
+      `Collect Cash — Order #${order.order_no}${cname}`,
+      `
+        <div class="qr-modal-box">
+          <div class="qr-amount">${money(order.total)}</div>
+          <span class="badge badge-amber" style="font-size:13px;padding:6px 12px;">Cash at Counter</span>
+          <p style="margin:6px 0 0;font-size:13.5px;color:var(--muted);max-width:340px;">
+            Collect cash from the customer at the counter, then tap <strong>Mark as Paid</strong>.
+          </p>
+          <button class="btn btn-secondary btn-sm" type="button" id="cash-show-qr" style="margin-top:6px;">Show UPI QR Instead</button>
+        </div>
+      `,
+      `
+        <button class="btn btn-secondary" type="button" id="cash-close">Close</button>
+        <button class="btn btn-success" type="button" id="cash-mark-paid">Mark as Paid</button>
+      `
+    );
+    document.getElementById("cash-close").addEventListener("click", closeModal);
+    document.getElementById("cash-show-qr").addEventListener("click", () => {
+      closeModal();
+      openUpiQrModal(order, upiOverride);
+    });
+    document.getElementById("cash-mark-paid").addEventListener("click", async () => {
+      const btn = document.getElementById("cash-mark-paid");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        await api({ action: "set-order-status", order_id: order.id, status: "paid" });
+        closeModal();
+        toast(`Order #${order.order_no} marked as paid (Cash)!`);
+        await fetchOrders();
+      } catch (err) {
+        toast(err.message, true);
+        btn.disabled = false;
+        btn.textContent = "Mark as Paid";
+      }
     });
   }
 
@@ -367,7 +410,12 @@
                           ${statusBadge(o.status)}
                         </div>
                       </div>
-                      <div style="font-size:14px;font-weight:700;color:var(--text);">${esc(o.customer_name || "Guest")}</div>
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <div style="font-size:14px;font-weight:700;color:var(--text);">${esc(o.customer_name || "Guest")}</div>
+                        ${String(o.payment_method || "PAY_AT_COUNTER").toUpperCase() === "UPI"
+                          ? `<span class="badge badge-blue">UPI</span>`
+                          : `<span class="badge badge-amber">Cash</span>`}
+                      </div>
                       <div style="font-size:12px;color:var(--muted);">${esc(fmtTime(o.created_at))}</div>
                       <div class="order-items-box">
                         ${items.length === 0
@@ -426,7 +474,11 @@
           const res = await api({ action: "set-order-status", order_id: Number(btn.dataset.id), status: "accepted" });
           toast(`Order #${res.order.order_no} accepted!`);
           await fetchOrders();
-          openUpiQrModal(res.order, res.upi);
+          if (String(res.order.payment_method || "PAY_AT_COUNTER").toUpperCase() === "UPI") {
+            openUpiQrModal(res.order, res.upi);
+          } else {
+            openCollectCashModal(res.order, res.upi);
+          }
         } catch (err) {
           toast(err.message, true);
           await fetchOrders();
