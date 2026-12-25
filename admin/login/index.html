@@ -79,14 +79,8 @@
   <script>
     (() => {
       const cfg = window.CAMPUS_BITES_CONFIG;
-      const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey);
-
-      const heading = document.getElementById("auth-heading");
-      const sub = document.getElementById("auth-sub");
       const alertEl = document.getElementById("login-alert");
       const loginForm = document.getElementById("login-form");
-      const forgotForm = document.getElementById("forgot-form");
-      const newPassForm = document.getElementById("new-pass-form");
       const loginBtn = document.getElementById("login-btn");
 
       function showMsg(msg, type = "error") {
@@ -94,6 +88,20 @@
         alertEl.textContent = msg;
         alertEl.hidden = false;
       }
+
+      if (!window.supabase || !cfg) {
+        if (loginBtn) loginBtn.disabled = true;
+        if (loginForm) loginForm.hidden = true;
+        showMsg("Could not load Supabase Auth script. Please check your connection or ad-blocker and refresh this page.");
+        return;
+      }
+
+      const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey);
+
+      const heading = document.getElementById("auth-heading");
+      const sub = document.getElementById("auth-sub");
+      const forgotForm = document.getElementById("forgot-form");
+      const newPassForm = document.getElementById("new-pass-form");
 
       function hideMsg() {
         alertEl.hidden = true;
