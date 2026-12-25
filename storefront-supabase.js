@@ -7,9 +7,54 @@
   const CUSTOMER_NAME_KEY = "campus_bites_customer_name_v1";
 
   const store = window.__cbStore;
-  if (!store || !window.supabase) return;
+  if (!store) return;
 
-  const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  // Ordering uses fetch() against storefront-api, so it keeps working even if
+  // the Supabase CDN script is blocked or slow (Realtime becomes optional).
+  let client = null;
+  let realtimeUnavailable = false;
+  if (window.supabase && typeof window.supabase.createClient === "function") {
+    try {
+      client = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    } catch {
+      realtimeUnavailable = true;
+    }
+  } else {
+    realtimeUnavailable = true;
+  }
+
+  // Safe storage wrapper: falls back to in-memory Map when localStorage is blocked
+  // (e.g., strict private mode or WhatsApp/Instagram in-app WebViews).
+  const memoryStorage = new Map();
+  let storageBlocked = false;
+  try {
+    const probeKey = "__cb_probe__";
+    localStorage.setItem(probeKey, "1");
+    localStorage.removeItem(probeKey);
+  } catch {
+    storageBlocked = true;
+  }
+
+  const safeStorage = {
+    getItem(k) {
+      if (!storageBlocked) {
+        try { return localStorage.getItem(k); } catch { storageBlocked = true; }
+      }
+      return memoryStorage.has(k) ? memoryStorage.get(k) : null;
+    },
+    setItem(k, v) {
+      memoryStorage.set(k, String(v));
+      if (!storageBlocked) {
+        try { localStorage.setItem(k, String(v)); } catch { storageBlocked = true; }
+      }
+    },
+    removeItem(k) {
+      memoryStorage.delete(k);
+      if (!storageBlocked) {
+        try { localStorage.removeItem(k); } catch { storageBlocked = true; }
+      }
+    },
+  };
   const fnUrl = `${SUPABASE_URL}/functions/v1/storefront-api`;
 
   const orderTitle = document.getElementById("order-title");
@@ -50,16 +95,12 @@
   }
 
   function getDeviceId() {
-    try {
-      let id = localStorage.getItem(DEVICE_ID_KEY);
-      if (!id) {
-        id = generateUuid();
-        localStorage.setItem(DEVICE_ID_KEY, id);
-      }
-      return id;
-    } catch {
-      return "";
+    let id = safeStorage.getItem(DEVICE_ID_KEY);
+    if (!id) {
+      id = generateUuid();
+      safeStorage.setItem(DEVICE_ID_KEY, id);
     }
+    return id;
   }
 
   // Combo pricing: any two ₹30 items cost ₹50 (mixing allowed). A single one costs ₹30.
@@ -111,18 +152,16 @@
 
   function saveActiveOrder(state) {
     currentOrderState = state;
-    try {
-      if (state) {
-        localStorage.setItem(ACTIVE_ORDER_KEY, JSON.stringify(state));
-      } else {
-        localStorage.removeItem(ACTIVE_ORDER_KEY);
-      }
-    } catch {}
+    if (state) {
+      safeStorage.setItem(ACTIVE_ORDER_KEY, JSON.stringify(state));
+    } else {
+      safeStorage.removeItem(ACTIVE_ORDER_KEY);
+    }
   }
 
   function loadActiveOrder() {
     try {
-      const raw = localStorage.getItem(ACTIVE_ORDER_KEY);
+      const raw = safeStorage.getItem(ACTIVE_ORDER_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       return parsed && parsed.client_token ? parsed : null;
@@ -132,15 +171,13 @@
   }
 
   function savePendingCheckout(obj) {
-    try {
-      if (obj) localStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify(obj));
-      else localStorage.removeItem(PENDING_CHECKOUT_KEY);
-    } catch {}
+    if (obj) safeStorage.setItem(PENDING_CHECKOUT_KEY, JSON.stringify(obj));
+    else safeStorage.removeItem(PENDING_CHECKOUT_KEY);
   }
 
   function loadPendingCheckout() {
     try {
-      const raw = localStorage.getItem(PENDING_CHECKOUT_KEY);
+      const raw = safeStorage.getItem(PENDING_CHECKOUT_KEY);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -152,8 +189,8 @@
       clearInterval(pollTimer);
       pollTimer = null;
     }
-    if (activeChannel) {
-      client.removeChannel(activeChannel);
+    if (activeChannel && client) {
+      try { client.removeChannel(activeChannel); } catch {}
       activeChannel = null;
     }
   }
@@ -208,17 +245,11 @@
   }
 
   function loadSavedCustomerName() {
-    try {
-      return (localStorage.getItem(CUSTOMER_NAME_KEY) || "").trim();
-    } catch {
-      return "";
-    }
+    return (safeStorage.getItem(CUSTOMER_NAME_KEY) || "").trim();
   }
 
   function saveCustomerName(name) {
-    try {
-      if (name) localStorage.setItem(CUSTOMER_NAME_KEY, name);
-    } catch {}
+    if (name) safeStorage.setItem(CUSTOMER_NAME_KEY, name);
   }
 
   // Strictly NO QR code, NO UPI ID, NO phone/email/UTR anywhere on customer screens!
@@ -237,6 +268,13 @@
       </div>
     `;
 
+    const compatNotes = [];
+    if (realtimeUnavailable) compatNotes.push("Live updates unavailable — checking status every 5 seconds.");
+    if (storageBlocked) compatNotes.push("Browser storage is blocked — keep this tab open to track your order.");
+    const compatBanner = compatNotes.length
+      ? `<div id="cb-compat-banner" class="cb-note" style="text-align:center;font-size:11.5px;margin-top:8px;opacity:0.9;">${esc(compatNotes.join(" "))}</div>`
+      : "";
+
     const nameSub = customerName ? `${customerName} · ${payLabel}` : payLabel;
 
     if (status === "pending") {
@@ -249,6 +287,7 @@
           <span style="display:block;font-size:12.5px;opacity:0.85;margin-top:6px;">Payment: ${esc(payLabel)}. This screen updates automatically.</span>
         </div>
         ${offlineBanner}
+        ${compatBanner}
         <button id="cb-cancel-order" type="button" style="width:100%;margin-top:12px;padding:11px 16px;border-radius:14px;border:1px solid rgba(255,255,255,0.45);background:rgba(0,0,0,0.16);color:#fff;font-size:13.5px;font-weight:600;cursor:pointer;">Cancel Order</button>
       `;
       const cancelBtn = document.getElementById("cb-cancel-order");
@@ -397,27 +436,33 @@
     stopWatchingOrder();
     if (!state?.client_token) return;
 
-    // 1. Primary: Supabase Realtime Broadcast on this order's private token channel
-    activeChannel = client
-      .channel(`order-status:${state.client_token}`)
-      .on("broadcast", { event: "status_change" }, (msg) => {
-        const nextStatus = msg?.payload?.status;
-        if (nextStatus) {
-          isOfflineRetrying = false;
-          applyOrderPayload({
-            status: nextStatus,
-            order_no: msg?.payload?.order_no,
-            total: msg?.payload?.total,
+    // 1. Primary (when Supabase JS loaded): Realtime Broadcast on this order's private token channel
+    if (client) {
+      try {
+        activeChannel = client
+          .channel(`order-status:${state.client_token}`)
+          .on("broadcast", { event: "status_change" }, (msg) => {
+            const nextStatus = msg?.payload?.status;
+            if (nextStatus) {
+              isOfflineRetrying = false;
+              applyOrderPayload({
+                status: nextStatus,
+                order_no: msg?.payload?.order_no,
+                total: msg?.payload?.total,
+              });
+            }
+          })
+          .subscribe((status) => {
+            if (status === "SUBSCRIBED") {
+              refreshActiveOrderOnce(state);
+            }
           });
-        }
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          refreshActiveOrderOnce(state);
-        }
-      });
+      } catch {
+        realtimeUnavailable = true;
+      }
+    }
 
-    // 2. Fallback poll every 5s in case mobile tab sleeps / drops socket
+    // 2. Fallback poll every 5s (primary updater when Supabase CDN is blocked or tab sleeps)
     pollTimer = setInterval(() => {
       refreshActiveOrderOnce(state);
     }, 5000);

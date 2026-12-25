@@ -1109,6 +1109,10 @@
 
     .bg {
       position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
       inset: 0;
       z-index: 0;
       background: var(--bc);
@@ -1125,6 +1129,12 @@
       height: calc(620 * var(--f));
       transform: translate(-50%, -50%);
       border-radius: 50%;
+      background: radial-gradient(
+        ellipse at center,
+        rgba(255, 255, 255, .18) 0%,
+        rgba(255, 255, 255, .08) 38%,
+        transparent 72%
+      );
       background: radial-gradient(
         ellipse at center,
         color-mix(in srgb, var(--bc) 84%, #fff) 0%,
@@ -1202,11 +1212,13 @@
     }
 
     .ic.user {
+      background: #6e2740;
       background: color-mix(in srgb, var(--c) 58%, #3a0a1c);
     }
 
     .ic.cart {
       background: #fff;
+      color: #8f3856;
       color: color-mix(in srgb, var(--c) 88%, #000);
     }
 
@@ -1239,6 +1251,12 @@
       height: calc(840 * var(--f));
       transform: translate(-50%, -50%);
       border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(255, 255, 255, .28) 0%,
+        rgba(255, 255, 255, .14) 45%,
+        transparent 70%
+      );
       background: radial-gradient(
         circle,
         color-mix(in srgb, var(--c) 68%, #fff) 0%,
@@ -1295,6 +1313,10 @@
 
     .prods {
       position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
       inset: 0;
       z-index: 2;
     }
@@ -1463,6 +1485,7 @@
       padding: 0 calc(32 * var(--u));
       font-weight: 600;
       font-size: max(13px, calc(17 * var(--u)));
+      color: #8f3856;
       color: color-mix(in srgb, var(--c) 86%, #000);
       white-space: nowrap;
       transition: transform 0.35s cubic-bezier(.2, .8, .2, 1);
@@ -1531,6 +1554,10 @@
 
     .menu-drawer {
       position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
       inset: 0;
       z-index: 50;
       background: rgba(18, 8, 14, .48);
@@ -1544,6 +1571,12 @@
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.25s ease;
+    }
+
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      .menu-drawer {
+        background: rgba(18, 8, 14, .72);
+      }
     }
 
     .menu-drawer.open {
@@ -1561,6 +1594,7 @@
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
       touch-action: pan-y;
+      background: #8f3856;
       background: color-mix(in srgb, var(--c) 82%, #1a0912);
       border: 1px solid rgba(255, 255, 255, .24);
       border-radius: 26px;
@@ -1663,6 +1697,7 @@
       padding: 4px 10px;
       border-radius: 99px;
       background: #fff;
+      color: #8f3856;
       color: color-mix(in srgb, var(--c) 86%, #000);
     }
 
@@ -1749,6 +1784,7 @@
       border-radius: 99px;
       border: 0;
       background: #fff;
+      color: #8f3856;
       color: color-mix(in srgb, var(--c) 86%, #000);
       font: inherit;
       font-size: 13.5px;
@@ -1881,6 +1917,7 @@
       height: 44px;
       border-radius: 99px;
       background: #fff;
+      color: #8f3856;
       color: color-mix(in srgb, var(--c) 86%, #000);
       font-size: 15px;
       font-weight: 700;
@@ -2019,6 +2056,7 @@
 
     .cb-auth-tab.active {
       background: #fff;
+      color: #8f3856;
       color: color-mix(in srgb, var(--c) 86%, #000);
       border-color: #fff;
     }
@@ -2050,6 +2088,7 @@
 
       body {
         overflow: visible;
+        min-height: 100vh;
         min-height: 100svh;
         background: var(--c);
         touch-action: auto;
@@ -2071,6 +2110,8 @@
         width: 100%;
         max-width: 100%;
         height: auto;
+        min-height: 884px;
+        min-height: max(884px, 100vh);
         min-height: max(884px, 100svh);
         overflow: visible;
         overflow: clip;
@@ -2116,6 +2157,7 @@
         position: relative;
         height: calc(680 * var(--f));
         margin: auto calc(-20 * var(--m));
+        overflow-x: hidden;
         overflow-x: clip;
         pointer-events: none;
         z-index: 2;
@@ -2511,9 +2553,18 @@
       const SLIDE_SLUGS = ["chocolate-donuts", "bamboloni", "sandwich", "lays-recipe"];
       const CART_STORAGE_KEY = "campus_bites_cart_v1";
       let cur = 0;
+      const cartMemStore = new Map();
+      function safeCartGet(k) {
+        try { return localStorage.getItem(k); } catch { return cartMemStore.has(k) ? cartMemStore.get(k) : null; }
+      }
+      function safeCartSet(k, v) {
+        cartMemStore.set(k, v);
+        try { localStorage.setItem(k, v); } catch {}
+      }
+
       const cart = new Map();
       try {
-        const savedCart = JSON.parse(localStorage.getItem(CART_STORAGE_KEY) || "{}");
+        const savedCart = JSON.parse(safeCartGet(CART_STORAGE_KEY) || "{}");
         if (savedCart && typeof savedCart === "object") {
           Object.entries(savedCart).forEach(([k, v]) => {
             const idx = Number(k);
@@ -2529,7 +2580,7 @@
         try {
           const obj = {};
           cart.forEach((v, k) => { if (v > 0) obj[k] = v; });
-          localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(obj));
+          safeCartSet(CART_STORAGE_KEY, JSON.stringify(obj));
         } catch {}
         if (typeof window.__cbOnCartChanged === "function") {
           window.__cbOnCartChanged(Array.from(cart.entries()));

@@ -1,9 +1,25 @@
 (() => {
   const cfg = window.CAMPUS_BITES_CONFIG;
+  const authGate = document.getElementById("auth-gate");
+
+  if (!window.supabase || !cfg) {
+    if (authGate) {
+      authGate.innerHTML = `<div style="max-width:420px;padding:24px;"><h2 style="margin:0 0 8px;">Unable to load Admin Panel</h2><p style="color:#64748b;font-size:14px;margin:0 0 14px;">Could not load the Supabase client script. Check your internet connection or disable content blockers, then refresh.</p><button class="btn btn-primary" type="button" onclick="location.reload()">Refresh Page</button></div>`;
+    }
+    return;
+  }
+
   const supabase = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey);
   const SOUND_PREF_KEY = "campus_bites_admin_sound_enabled";
 
-  const authGate = document.getElementById("auth-gate");
+  const memStore = new Map();
+  function safeGet(k) {
+    try { return localStorage.getItem(k); } catch { return memStore.has(k) ? memStore.get(k) : null; }
+  }
+  function safeSet(k, v) {
+    memStore.set(k, String(v));
+    try { localStorage.setItem(k, String(v)); } catch {}
+  }
   const appShell = document.getElementById("app-shell");
   const sidebar = document.getElementById("sidebar");
   const sidebarBackdrop = document.getElementById("sidebar-backdrop");
@@ -33,10 +49,7 @@
   let hasLoadedOrdersOnce = false;
   const seenOrderIds = new Set();
 
-  let soundEnabled = true;
-  try {
-    soundEnabled = localStorage.getItem(SOUND_PREF_KEY) !== "false";
-  } catch {}
+  let soundEnabled = safeGet(SOUND_PREF_KEY) !== "false";
 
   const TITLES = {
     orders: "Live Orders",
@@ -117,9 +130,7 @@
     updateSoundButton();
     soundToggle.addEventListener("click", () => {
       soundEnabled = !soundEnabled;
-      try {
-        localStorage.setItem(SOUND_PREF_KEY, String(soundEnabled));
-      } catch {}
+      safeSet(SOUND_PREF_KEY, String(soundEnabled));
       updateSoundButton();
       if (soundEnabled) {
         unlockAudio();

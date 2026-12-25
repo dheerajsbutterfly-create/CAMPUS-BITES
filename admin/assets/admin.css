@@ -46,6 +46,7 @@ button, input, select, textarea {
 
 /* Auth / Login page */
 .auth-page {
+  min-height: 100vh;
   min-height: 100svh;
   display: grid;
   place-items: center;
@@ -203,6 +204,7 @@ button, input, select, textarea {
 /* App Shell */
 .app-shell {
   display: flex;
+  min-height: 100vh;
   min-height: 100svh;
 }
 
@@ -307,6 +309,10 @@ button, input, select, textarea {
 
 .sidebar-backdrop {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgba(15, 23, 42, 0.36);
   z-index: 35;
@@ -607,6 +613,10 @@ tbody tr:hover { background: #f8fafc; }
 /* Modal */
 .modal-backdrop {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: rgba(15, 23, 42, 0.45);
   z-index: 60;
@@ -619,6 +629,7 @@ tbody tr:hover { background: #f8fafc; }
 .modal-card {
   width: 100%;
   max-width: 680px;
+  max-height: 90vh;
   max-height: 90svh;
   overflow-y: auto;
   background: var(--surface);
@@ -827,6 +838,7 @@ tbody tr:hover { background: #f8fafc; }
 .toast.error { background: var(--red); }
 
 .auth-gate {
+  min-height: 100vh;
   min-height: 100svh;
   display: grid;
   place-items: center;
