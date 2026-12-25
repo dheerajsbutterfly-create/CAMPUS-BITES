@@ -447,7 +447,7 @@
                         ${o.status === "paid" && isArchived ? `
                           <button class="btn btn-secondary btn-sm act-unarchive" data-id="${esc(o.id)}" data-no="${esc(o.order_no)}" type="button">Restore</button>
                         ` : ""}
-                        ${o.status === "rejected" || o.status === "cancelled" ? `
+                        ${o.status !== "paid" ? `
                           <button class="btn btn-secondary btn-sm act-del" data-id="${esc(o.id)}" data-no="${esc(o.order_no)}" type="button">Delete</button>
                         ` : ""}
                       </div>
