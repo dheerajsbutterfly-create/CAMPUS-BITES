@@ -155,11 +155,11 @@ Deno.serve(async (req: Request) => {
     const action = req.method === "GET" ? "get-storefront-config" : String(body?.action ?? "");
 
     if (action === "get-storefront-config") {
-      // Public products only — NEVER send UPI ID or QR code to customer pages!
+      // Return ALL products including sold-out items (is_active = false) so customers
+      // still see them marked "Sold out" instead of hiding them. Never expose UPI ID/QR.
       const { data: products, error } = await adminClient
         .from("products")
         .select("id, slug, name, price, image_url, accent_color, is_active")
-        .eq("is_active", true)
         .order("id", { ascending: true });
 
       if (error) return json({ error: error.message }, 500);
@@ -249,6 +249,8 @@ Deno.serve(async (req: Request) => {
         line_total: number;
       }> = [];
 
+      const soldOutItems: Array<{ id: number; slug: string; name: string }> = [];
+
       for (const item of rawItems) {
         const qty = Math.floor(Number(item?.quantity ?? 0));
         if (!Number.isFinite(qty) || qty <= 0 || qty > 99) continue;
@@ -260,7 +262,14 @@ Deno.serve(async (req: Request) => {
           return json({ error: "Unknown item in cart." }, 400);
         }
         if (prod.is_active === false) {
-          return json({ error: `${String(prod.name)} is currently unavailable.` }, 400);
+          if (!soldOutItems.some((s) => s.slug === String(prod.slug))) {
+            soldOutItems.push({
+              id: Number(prod.id),
+              slug: String(prod.slug),
+              name: String(prod.name),
+            });
+          }
+          continue;
         }
 
         const unitPrice = Number(prod.price);
@@ -273,6 +282,20 @@ Deno.serve(async (req: Request) => {
           quantity: qty,
           line_total: lineTotal,
         });
+      }
+
+      if (soldOutItems.length > 0) {
+        const names = soldOutItems.map((s) => s.name).join(", ");
+        const verb = soldOutItems.length === 1 ? "is" : "are";
+        return json(
+          {
+            error: `${names} ${verb} sold out. Please remove ${soldOutItems.length === 1 ? "it" : "them"} from your cart to continue.`,
+            code: "sold_out_items",
+            sold_out_slugs: soldOutItems.map((s) => s.slug),
+            sold_out_items: soldOutItems,
+          },
+          400
+        );
       }
 
       if (orderItems.length === 0) {

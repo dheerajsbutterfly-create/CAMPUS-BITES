@@ -109,6 +109,22 @@ function isValidUpiId(upi: string) {
   return /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9.-]{2,64}$/.test(upi);
 }
 
+function getIstDayBounds(now = new Date()) {
+  const dateIst = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const startMs = Date.parse(`${dateIst}T00:00:00+05:30`);
+  const endMs = startMs + 24 * 60 * 60 * 1000;
+  return {
+    dateIst,
+    startIso: new Date(startMs).toISOString(),
+    endIso: new Date(endMs).toISOString(),
+  };
+}
+
 function buildUpiUrl(upiId: string, stallName: string, amount: number, orderNo: number) {
   if (!upiId) return null;
   const pn = stallName || "CAMPUS BITES";
@@ -909,6 +925,91 @@ Deno.serve(async (req: Request) => {
       if (search) rows = rows.filter((row: Record<string, unknown>) => JSON.stringify(row).toLowerCase().includes(search));
 
       return json({ table, rows, total: count ?? rows.length, page, page_size: pageSize });
+    }
+
+    if (action === "products") {
+      const { data: products, error } = await adminClient
+        .from("products")
+        .select("id, slug, name, price, image_url, accent_color, is_active, updated_at")
+        .order("id", { ascending: true });
+      if (error) return json({ error: error.message }, 500);
+      return json({ products: products ?? [] });
+    }
+
+    if (action === "daily-sales-summary") {
+      const { dateIst, startIso, endIso } = getIstDayBounds(new Date());
+
+      // Strictly today's PAID orders in Asia/Kolkata — INCLUDES archived paid orders,
+      // EXCLUDES pending, accepted, rejected, and cancelled.
+      const { data: paidOrders, error } = await adminClient
+        .from("orders")
+        .select("id, order_no, total, total_amount, discount_amount, payment_method, items, archived_at, created_at")
+        .eq("status", "paid")
+        .gte("created_at", startIso)
+        .lt("created_at", endIso)
+        .order("created_at", { ascending: false });
+
+      if (error) return json({ error: error.message }, 500);
+
+      let paidRevenue = 0;
+      let cashTotal = 0;
+      let cashOrdersCount = 0;
+      let upiTotal = 0;
+      let upiOrdersCount = 0;
+      let totalComboDiscount = 0;
+      let totalItemsSold = 0;
+      const itemMap = new Map<string, { product_name: string; quantity: number; revenue: number }>();
+
+      for (const o of paidOrders ?? []) {
+        const orderTotal = Number(o.total ?? o.total_amount ?? 0);
+        const discount = Number(o.discount_amount ?? 0);
+        const isUpi = String(o.payment_method ?? "PAY_AT_COUNTER").toUpperCase() === "UPI";
+
+        paidRevenue += orderTotal;
+        totalComboDiscount += discount;
+        if (isUpi) {
+          upiTotal += orderTotal;
+          upiOrdersCount += 1;
+        } else {
+          cashTotal += orderTotal;
+          cashOrdersCount += 1;
+        }
+
+        const items = Array.isArray(o.items) ? o.items : [];
+        for (const it of items) {
+          const name = String(it?.product_name ?? it?.name ?? "Item").trim() || "Item";
+          const qty = Math.max(0, Math.floor(Number(it?.quantity ?? it?.qty ?? 0)));
+          const lineRev = Number(it?.line_total ?? Number(it?.unit_price ?? 0) * qty);
+          if (qty <= 0) continue;
+          totalItemsSold += qty;
+          const prev = itemMap.get(name) ?? { product_name: name, quantity: 0, revenue: 0 };
+          prev.quantity += qty;
+          prev.revenue += lineRev;
+          itemMap.set(name, prev);
+        }
+      }
+
+      const itemsSold = Array.from(itemMap.values()).sort(
+        (a, b) => b.quantity - a.quantity || a.product_name.localeCompare(b.product_name)
+      );
+
+      return json({
+        summary: {
+          date_ist: dateIst,
+          timezone: "Asia/Kolkata",
+          window_start_utc: startIso,
+          window_end_utc: endIso,
+          paid_orders_count: (paidOrders ?? []).length,
+          paid_revenue: paidRevenue,
+          cash_total: cashTotal,
+          cash_orders_count: cashOrdersCount,
+          upi_total: upiTotal,
+          upi_orders_count: upiOrdersCount,
+          total_combo_discount: totalComboDiscount,
+          total_items_sold: totalItemsSold,
+          items_sold: itemsSold,
+        },
+      });
     }
 
     if (action === "update-product") {

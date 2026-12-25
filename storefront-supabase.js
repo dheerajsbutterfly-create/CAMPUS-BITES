@@ -103,6 +103,7 @@
     if (!res.ok) {
       const err = new Error(data.error || `Request failed (${res.status})`);
       err.status = res.status;
+      err.data = data;
       err.isNetwork = res.status >= 500;
       throw err;
     }
@@ -507,6 +508,35 @@
       // On network/5xx errors, KEEP the exact same idempotency_key so Try Again never duplicates!
       if (err.status >= 400 && err.status < 500 && err.status !== 408) {
         savePendingCheckout(null);
+      }
+
+      // Handle sold-out items clearly: refresh live availability, name every sold-out item,
+      // and give the customer a 1-tap button to remove them from the cart.
+      if (err.data && err.data.code === "sold_out_items" && Array.isArray(err.data.sold_out_slugs)) {
+        const soldOutSlugs = err.data.sold_out_slugs.map((s) => String(s));
+        loadProducts();
+        orderTitle.textContent = "Item Sold Out";
+        orderSubtitle.textContent = "";
+        checkoutRoot.innerHTML = `
+          <div class="cb-note err" style="margin-top:8px;">${esc(err.message)}</div>
+          <button class="cart-checkout-btn" id="cb-remove-sold-out" type="button" style="margin-top:12px;">Remove Sold-Out Item${soldOutSlugs.length === 1 ? "" : "s"}</button>
+          <button class="cart-checkout-btn secondary" id="cb-back-to-cart" type="button" style="margin-top:8px;">Back to Cart</button>
+        `;
+        document.getElementById("cb-remove-sold-out")?.addEventListener("click", () => {
+          soldOutSlugs.forEach((slug) => {
+            const idx = store.SLIDE_SLUGS.indexOf(slug);
+            if (idx >= 0) store.cart.delete(idx);
+          });
+          store.setCartFromEntries(Array.from(store.cart.entries()));
+          savePendingCheckout(null);
+          orderClose.click();
+          document.querySelector(".ic.cart")?.click();
+        });
+        document.getElementById("cb-back-to-cart")?.addEventListener("click", () => {
+          orderClose.click();
+          document.querySelector(".ic.cart")?.click();
+        });
+        return;
       }
 
       orderTitle.textContent = "Could Not Send Request";

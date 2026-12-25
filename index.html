@@ -1786,6 +1786,29 @@
       opacity: 0.85;
     }
 
+    .cart-row.is-sold-out {
+      border-color: rgba(254, 202, 202, 0.72);
+      background: rgba(220, 38, 38, 0.18);
+    }
+
+    .sold-out-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(220, 38, 38, 0.85);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      vertical-align: middle;
+    }
+
+    button:disabled {
+      opacity: 0.52;
+      cursor: not-allowed !important;
+      transform: none !important;
+    }
+
     .cart-row {
       cursor: default;
       align-items: center;
@@ -3010,23 +3033,39 @@
       // Independent per-product quantity & cart synchronization
       function syncProductControls() {
         const slide = SLIDES[cur];
+        const isAvailable = slide.isActive !== false;
         const itemQty = cart.get(cur) || 0;
         qtyEl.textContent = String(itemQty);
         buyPrice.textContent = `₹${slide.unitPrice * (itemQty > 0 ? itemQty : 1)}`;
         buyStep.hidden = itemQty === 0;
         addToCartBtn.hidden = itemQty > 0;
-        addToCartBtn.textContent = "Add to Cart";
+        addToCartBtn.disabled = !isAvailable;
+        addToCartBtn.textContent = isAvailable ? "Add to Cart" : "Sold out";
+        plusBtn.disabled = !isAvailable;
+        buyNowBtn.disabled = !isAvailable;
+        buyNowBtn.textContent = isAvailable ? "Send Request" : "Sold out";
 
         menuDrawer.querySelectorAll(".menu-item").forEach((card) => {
           const idx = Number(card.dataset.index);
           const s = SLIDES[idx];
           if (!s) return;
+          const cardAvail = s.isActive !== false;
+          card.classList.toggle("is-sold-out", !cardAvail);
           const priceEl = card.querySelector(".menu-item-price");
-          if (priceEl) priceEl.textContent = `₹${s.unitPrice}`;
+          if (priceEl) {
+            priceEl.innerHTML = cardAvail
+              ? `₹${s.unitPrice}`
+              : `₹${s.unitPrice} <span class="sold-out-pill" style="margin-left:4px;">Sold out</span>`;
+          }
           const addBtn = card.querySelector(".menu-add-btn");
           if (addBtn) {
             const q = cart.get(idx) || 0;
-            addBtn.textContent = q > 0 ? `Add More (${q})` : "Add to Cart";
+            addBtn.disabled = !cardAvail;
+            addBtn.textContent = !cardAvail
+              ? "Sold out"
+              : q > 0
+              ? `Add More (${q})`
+              : "Add to Cart";
           }
         });
       }
@@ -3046,6 +3085,7 @@
 
       plusBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (SLIDES[cur].isActive === false) return;
         const current = cart.get(cur) || 0;
         if (current < 99) {
           cart.set(cur, current + 1);
@@ -3123,27 +3163,30 @@
 
         let subtotal = 0;
         let qty30 = 0;
+        const soldOutNames = [];
         cartList.innerHTML = entries
           .map(([idx, count]) => {
             const slide = SLIDES[idx];
             const itemName = slide.name.join("");
+            const isSoldOut = slide.isActive === false;
+            if (isSoldOut) soldOutNames.push(itemName.trim());
             const lineTotal = slide.unitPrice * count;
             subtotal += lineTotal;
             if (Math.abs(Number(slide.unitPrice) - 30) < 0.001) qty30 += count;
             return `
-              <div class="menu-item cart-row" data-index="${idx}">
+              <div class="menu-item cart-row${isSoldOut ? " is-sold-out" : ""}" data-index="${idx}">
                 <img class="menu-thumb${slide.light ? " light" : ""}" src="${slide.thumb}" alt="${itemName}">
                 <div class="cart-row-body">
                   <div class="cart-row-top">
-                    <span class="menu-item-name">${itemName}</span>
+                    <span class="menu-item-name">${itemName}${isSoldOut ? ` <span class="sold-out-pill">Sold out</span>` : ""}</span>
                     <button class="cart-remove" type="button" data-action="rem" data-index="${idx}" aria-label="Remove ${itemName}">&times;</button>
                   </div>
                   <div class="cart-row-bottom">
-                    <span class="menu-item-price">₹${slide.unitPrice} × ${count} = ₹${lineTotal}</span>
+                    <span class="menu-item-price" style="${isSoldOut ? "font-size:12px;" : ""}">${isSoldOut ? "Remove to order" : `₹${slide.unitPrice} × ${count} = ₹${lineTotal}`}</span>
                     <div class="cart-qty-ctrl">
                       <button class="cart-qty-btn" type="button" data-action="dec" data-index="${idx}" aria-label="Decrease ${itemName}">−</button>
                       <span class="cart-qty-val">${count}</span>
-                      <button class="cart-qty-btn" type="button" data-action="inc" data-index="${idx}" aria-label="Increase ${itemName}">+</button>
+                      <button class="cart-qty-btn" type="button" data-action="inc" data-index="${idx}" aria-label="Increase ${itemName}"${isSoldOut ? " disabled" : ""}>+</button>
                     </div>
                   </div>
                 </div>
@@ -3151,6 +3194,22 @@
             `;
           })
           .join("");
+
+        const hasSoldOut = soldOutNames.length > 0;
+        let warnEl = document.getElementById("cart-sold-out-warn");
+        if (!warnEl) {
+          warnEl = document.createElement("div");
+          warnEl.id = "cart-sold-out-warn";
+          warnEl.className = "cb-note err";
+          warnEl.style.marginBottom = "10px";
+          cartFooter.insertBefore(warnEl, cartFooter.firstChild);
+        }
+        warnEl.hidden = !hasSoldOut;
+        if (hasSoldOut) {
+          warnEl.textContent = `${soldOutNames.join(", ")} ${soldOutNames.length === 1 ? "is" : "are"} sold out. Remove ${soldOutNames.length === 1 ? "it" : "them"} to send your request.`;
+        }
+        cartCheckoutBtn.disabled = hasSoldOut;
+        cartCheckoutBtn.textContent = hasSoldOut ? "Remove Sold-Out Item to Order" : "Send Request";
 
         const comboPairs = Math.floor(qty30 / 2);
         const comboDiscount = comboPairs * 10;
@@ -3261,6 +3320,7 @@
 
       addToCartBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (SLIDES[cur].isActive === false) return;
         const prev = cart.get(cur) || 0;
         cart.set(cur, prev + 1);
         updateCartBadge();
@@ -3270,6 +3330,7 @@
 
       buyNowBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (SLIDES[cur].isActive === false) return;
         clearAuto();
         const orderCount = cart.get(cur) || 1;
         buyNowBtn.classList.add("ordering");
@@ -3296,6 +3357,7 @@
         const action = btn.dataset.action;
         const currentCount = cart.get(idx) || 0;
         if (action === "inc" && currentCount < 99) {
+          if (SLIDES[idx] && SLIDES[idx].isActive === false) return;
           cart.set(idx, currentCount + 1);
         } else if (action === "dec") {
           if (currentCount > 1) {
@@ -3403,6 +3465,7 @@
           addBtn.addEventListener("click", (e) => {
             e.stopPropagation();
             const idx = Number(addBtn.dataset.addIndex);
+            if (SLIDES[idx] && SLIDES[idx].isActive === false) return;
             const prev = cart.get(idx) || 0;
             if (prev < 99) {
               cart.set(idx, prev + 1);
@@ -3453,6 +3516,7 @@
               SLIDES[idx].unitPrice = Number(p.price);
               SLIDES[idx].productId = Number(p.id);
               SLIDES[idx].imageUrl = p.image_url || "";
+              SLIDES[idx].isActive = p.is_active !== false;
             }
           });
           syncProductControls();

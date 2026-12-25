@@ -40,6 +40,8 @@
 
   const TITLES = {
     orders: "Live Orders",
+    sales: "Daily Sales (IST)",
+    menu: "Menu / Sold Out",
     settings: "UPI Settings",
     database: "Database",
   };
@@ -752,12 +754,173 @@
     if (session) fetchOrders(false);
   });
 
+  async function renderDailySales() {
+    viewRoot.innerHTML = loadingHtml("Calculating today's sales (Asia/Kolkata)...");
+    try {
+      const data = await api({ action: "daily-sales-summary" });
+      const s = data.summary ?? {};
+      const items = Array.isArray(s.items_sold) ? s.items_sold : [];
+
+      viewRoot.innerHTML = `
+        <div class="alert alert-info" style="font-size:13px;margin-bottom:14px;">
+          <strong>Today (${esc(s.date_ist || "—")} • Asia/Kolkata / IST)</strong> — Calculated on the server from paid orders only. Includes archived paid orders. Excludes pending, accepted, rejected, and cancelled orders.
+        </div>
+
+        <section class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Paid Revenue</div>
+            <div class="kpi-value" style="color:var(--green);">${money(s.paid_revenue)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Paid Orders</div>
+            <div class="kpi-value">${esc(s.paid_orders_count ?? 0)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Cash Total</div>
+            <div class="kpi-value" style="color:var(--amber);">${money(s.cash_total)}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:4px;">${esc(s.cash_orders_count ?? 0)} order(s)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">UPI Total</div>
+            <div class="kpi-value" style="color:var(--blue);">${money(s.upi_total)}</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:4px;">${esc(s.upi_orders_count ?? 0)} order(s)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Combo Discounts</div>
+            <div class="kpi-value">${money(s.total_combo_discount)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Items Sold</div>
+            <div class="kpi-value">${esc(s.total_items_sold ?? 0)}</div>
+          </div>
+        </section>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Quantity Sold per Item</h3>
+          </div>
+          <div class="table-wrap">
+            ${items.length === 0
+              ? `<div class="empty-state">No paid orders yet today (${esc(s.date_ist || "IST")}).</div>`
+              : `<table>
+                  <thead>
+                    <tr>
+                      <th>Item</th>
+                      <th>Qty Sold</th>
+                      <th>Line Total (before combo)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${items.map((it) => `
+                      <tr>
+                        <td><strong>${esc(it.product_name)}</strong></td>
+                        <td>${esc(it.quantity)}</td>
+                        <td>${money(it.revenue)}</td>
+                      </tr>
+                    `).join("")}
+                  </tbody>
+                </table>`}
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      viewRoot.innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
+    }
+  }
+
+  async function renderMenuManager() {
+    viewRoot.innerHTML = loadingHtml("Loading menu items...");
+    try {
+      const data = await api({ action: "products" });
+      const products = data.products ?? [];
+
+      viewRoot.innerHTML = `
+        <div class="alert alert-info" style="font-size:13px;margin-bottom:14px;">
+          Sold-out items remain visible on the customer page with a <strong>Sold out</strong> label and disabled buttons. New or existing cart orders containing them are rejected by the server.
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>Products (${esc(products.length)})</h3></div>
+          <div class="table-wrap">
+            ${products.length === 0
+              ? `<div class="empty-state">No products found.</div>`
+              : `<table>
+                  <thead>
+                    <tr>
+                      <th>Product</th>
+                      <th>Price</th>
+                      <th>Status</th>
+                      <th style="text-align:right;">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${products.map((p) => {
+                      const avail = p.is_active !== false;
+                      return `
+                        <tr>
+                          <td>
+                            <div style="display:flex;align-items:center;gap:10px;">
+                              ${p.image_url ? `<img src="/${esc(String(p.image_url).replace(/^\/+/, ""))}" alt="${esc(p.name)}" style="width:40px;height:40px;object-fit:contain;border-radius:8px;background:#f8fafc;border:1px solid var(--border);flex-shrink:0;">` : ""}
+                              <div>
+                                <strong>${esc(p.name)}</strong>
+                                <div class="mono" style="font-size:11.5px;color:var(--muted);">${esc(p.slug)}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>${money(p.price)}</td>
+                          <td>
+                            ${avail
+                              ? `<span class="badge badge-green">Available</span>`
+                              : `<span class="badge badge-red">Sold out</span>`}
+                          </td>
+                          <td style="text-align:right;">
+                            <button
+                              class="btn btn-sm ${avail ? "btn-danger" : "btn-success"} act-toggle-stock"
+                              data-id="${esc(p.id)}"
+                              data-name="${esc(p.name)}"
+                              data-next="${avail ? "false" : "true"}"
+                              type="button"
+                            >${avail ? "Mark Sold Out" : "Mark Available"}</button>
+                          </td>
+                        </tr>
+                      `;
+                    }).join("")}
+                  </tbody>
+                </table>`}
+          </div>
+        </div>
+      `;
+
+      viewRoot.querySelectorAll(".act-toggle-stock").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = Number(btn.dataset.id);
+          const nextActive = btn.dataset.next === "true";
+          const name = btn.dataset.name;
+          btn.disabled = true;
+          btn.textContent = "Saving...";
+          try {
+            await api({ action: "update-product", id, is_active: nextActive });
+            toast(`${name} marked as ${nextActive ? "Available" : "Sold out"}.`);
+            await renderMenuManager();
+          } catch (err) {
+            toast(err.message, true);
+            await renderMenuManager();
+          }
+        });
+      });
+    } catch (err) {
+      viewRoot.innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
+    }
+  }
+
   function switchView(view) {
     currentView = view;
     pageTitle.textContent = TITLES[view] || "Admin";
     navBtns.forEach((b) => b.classList.toggle("active", b.dataset.view === view));
     closeSidebar();
     if (view === "orders") return fetchOrders(true);
+    if (view === "sales") return renderDailySales();
+    if (view === "menu") return renderMenuManager();
     if (view === "settings") return renderSettings();
     if (view === "database") return renderDatabase();
   }
