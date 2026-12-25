@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Admin Dashboard — Campus Bites</title>
+  <title>Admin — CAMPUS BITES</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
@@ -24,39 +24,24 @@
       <div class="sidebar-brand">
         <div class="brand-mark">CB</div>
         <div>
-          <strong>Campus Bites</strong>
-          <span>Admin Console</span>
+          <strong>CAMPUS BITES</strong>
+          <span>Stall Admin</span>
         </div>
       </div>
 
       <nav class="nav-list">
-        <button class="nav-btn active" type="button" data-view="overview">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-          Overview
-        </button>
-        <button class="nav-btn" type="button" data-view="orders">
+        <button class="nav-btn active" type="button" data-view="orders">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/></svg>
-          Orders
-        </button>
-        <button class="nav-btn" type="button" data-view="payments">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
-          Payments
+          Live Orders
+          <span id="pending-pill" class="badge badge-amber" style="margin-left:auto;" hidden>0</span>
         </button>
         <button class="nav-btn" type="button" data-view="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-          UPI &amp; Settings
-        </button>
-        <button class="nav-btn" type="button" data-view="customers">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          Customers
+          UPI Settings
         </button>
         <button class="nav-btn" type="button" data-view="database">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/></svg>
           Database
-        </button>
-        <button class="nav-btn" type="button" data-view="auth">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
-          Auth &amp; Logins
         </button>
       </nav>
 
@@ -65,7 +50,6 @@
           <span class="email" id="admin-email">—</span>
           <span class="role" id="admin-role">Admin</span>
         </div>
-        <a class="btn btn-secondary btn-sm" href="/">View Storefront</a>
         <button class="btn btn-danger btn-sm" id="logout-btn" type="button">Sign Out</button>
       </div>
     </aside>
@@ -76,9 +60,10 @@
           <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Toggle sidebar">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
           </button>
-          <h2 id="page-title">Overview</h2>
+          <h2 id="page-title">Live Orders</h2>
         </div>
         <div class="topbar-right">
+          <span id="rt-badge" class="badge badge-slate">Connecting…</span>
           <button class="btn btn-secondary btn-sm" id="refresh-btn" type="button">Refresh</button>
         </div>
       </header>
@@ -91,7 +76,7 @@
   <div id="toast-root"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <script src="/admin/assets/config.js"></script>
   <script src="/admin/assets/admin.js"></script>
 </body>

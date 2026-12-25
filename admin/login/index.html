@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Admin Sign In — Campus Bites</title>
+  <title>Admin Sign In — CAMPUS BITES</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
@@ -14,19 +14,20 @@
     <div class="auth-brand">
       <div class="brand-mark">CB</div>
       <div>
-        <h1>Campus Bites</h1>
-        <p>Protected Admin Console</p>
+        <h1>CAMPUS BITES</h1>
+        <p>Stall Admin Console</p>
       </div>
     </div>
 
-    <h2 class="auth-title">Admin Sign In</h2>
-    <p class="auth-subtitle">Only explicitly authorized administrator accounts can access the dashboard.</p>
+    <h2 class="auth-title" id="auth-heading">Admin Sign In</h2>
+    <p class="auth-subtitle" id="auth-sub">Sign in with your authorized admin email / user ID and password.</p>
 
     <div id="login-alert" class="alert alert-error" hidden></div>
 
+    <!-- Sign In Form -->
     <form id="login-form" novalidate>
       <div class="field">
-        <label for="email">Admin Email</label>
+        <label for="email">Admin Email / User ID</label>
         <input class="input" id="email" name="email" type="email" autocomplete="email" placeholder="admin@example.com" required>
       </div>
 
@@ -35,12 +36,41 @@
         <input class="input" id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
       </div>
 
-      <button class="btn btn-primary btn-block" id="login-btn" type="submit">Sign In to Admin Panel</button>
+      <button class="btn btn-primary btn-block" id="login-btn" type="submit">Sign In</button>
+
+      <div style="text-align:right;margin-top:12px;">
+        <button id="forgot-toggle" type="button" style="background:none;border:0;color:var(--blue);font-size:13px;font-weight:600;cursor:pointer;padding:0;">Forgot password?</button>
+      </div>
+    </form>
+
+    <!-- Forgot Password Form -->
+    <form id="forgot-form" novalidate hidden>
+      <div class="field">
+        <label for="reset-email">Admin Email</label>
+        <input class="input" id="reset-email" type="email" autocomplete="email" placeholder="admin@example.com" required>
+      </div>
+      <button class="btn btn-primary btn-block" id="reset-btn" type="submit">Send Reset Link</button>
+      <div style="text-align:center;margin-top:12px;">
+        <button id="back-to-login" type="button" style="background:none;border:0;color:var(--muted);font-size:13px;font-weight:600;cursor:pointer;padding:0;">← Back to Sign In</button>
+      </div>
+    </form>
+
+    <!-- Set New Password Form (when returning from email reset link) -->
+    <form id="new-pass-form" novalidate hidden>
+      <div class="field">
+        <label for="new-password">New Password</label>
+        <input class="input" id="new-password" type="password" autocomplete="new-password" placeholder="Min 6 characters" required>
+      </div>
+      <div class="field">
+        <label for="confirm-password">Confirm New Password</label>
+        <input class="input" id="confirm-password" type="password" autocomplete="new-password" placeholder="Re-enter password" required>
+      </div>
+      <button class="btn btn-primary btn-block" id="save-pass-btn" type="submit">Update Password</button>
     </form>
 
     <div class="auth-footer">
-      <span>Verified server-side via Supabase</span>
-      <a href="/">← Storefront</a>
+      <span>Protected via Supabase Auth</span>
+      <a href="/">← Stall Menu</a>
     </div>
   </main>
 
@@ -50,16 +80,47 @@
     (() => {
       const cfg = window.CAMPUS_BITES_CONFIG;
       const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey);
-      const form = document.getElementById("login-form");
-      const emailEl = document.getElementById("email");
-      const passEl = document.getElementById("password");
-      const btn = document.getElementById("login-btn");
-      const alertEl = document.getElementById("login-alert");
 
-      function showError(msg) {
+      const heading = document.getElementById("auth-heading");
+      const sub = document.getElementById("auth-sub");
+      const alertEl = document.getElementById("login-alert");
+      const loginForm = document.getElementById("login-form");
+      const forgotForm = document.getElementById("forgot-form");
+      const newPassForm = document.getElementById("new-pass-form");
+      const loginBtn = document.getElementById("login-btn");
+
+      function showMsg(msg, type = "error") {
+        alertEl.className = `alert alert-${type}`;
         alertEl.textContent = msg;
         alertEl.hidden = false;
       }
+
+      function hideMsg() {
+        alertEl.hidden = true;
+      }
+
+      function showMode(mode) {
+        hideMsg();
+        loginForm.hidden = mode !== "login";
+        forgotForm.hidden = mode !== "forgot";
+        newPassForm.hidden = mode !== "reset";
+        if (mode === "login") {
+          heading.textContent = "Admin Sign In";
+          sub.textContent = "Sign in with your authorized admin email / user ID and password.";
+        } else if (mode === "forgot") {
+          heading.textContent = "Reset Password";
+          sub.textContent = "Enter your admin email to receive a secure password reset link.";
+        } else {
+          heading.textContent = "Set New Password";
+          sub.textContent = "Choose a strong new password for your admin account.";
+        }
+      }
+
+      document.getElementById("forgot-toggle").addEventListener("click", () => {
+        document.getElementById("reset-email").value = document.getElementById("email").value.trim();
+        showMode("forgot");
+      });
+      document.getElementById("back-to-login").addEventListener("click", () => showMode("login"));
 
       async function verifyAdminAndRedirect(session) {
         const res = await fetch(`${cfg.supabaseUrl}/functions/v1/${cfg.adminFunctionName}`, {
@@ -71,75 +132,136 @@
           },
           body: JSON.stringify({ action: "verify-admin" }),
         });
-
         const payload = await res.json().catch(() => ({}));
         if (!res.ok) {
           await client.auth.signOut();
-          showError(payload.error || "Access denied: this account is not authorized as an admin.");
+          showMsg(payload.error || "Access denied: this account is not authorized as an admin.");
           return false;
         }
         window.location.replace("/admin");
         return true;
       }
 
-      // If already signed in and verified admin, go straight to /admin
-      (async () => {
-        try {
-          const { data } = await client.auth.getSession();
-          if (data?.session) {
-            btn.disabled = true;
-            btn.textContent = "Checking session...";
-            const ok = await verifyAdminAndRedirect(data.session);
-            if (!ok) {
-              btn.disabled = false;
-              btn.textContent = "Sign In to Admin Panel";
-            }
-          }
-        } catch {
-          btn.disabled = false;
-          btn.textContent = "Sign In to Admin Panel";
+      // Listen for password recovery flow from reset email link
+      client.auth.onAuthStateChange((event) => {
+        if (event === "PASSWORD_RECOVERY") {
+          showMode("reset");
         }
-      })();
+      });
 
-      const reason = new URLSearchParams(window.location.search).get("reason");
-      if (reason === "unauthorized") {
-        showError("Your session does not have admin privileges. Sign in with an authorized admin account.");
-      } else if (reason === "signed_out") {
-        alertEl.className = "alert alert-ok";
-        alertEl.textContent = "You have been securely signed out.";
-        alertEl.hidden = false;
+      const params = new URLSearchParams(window.location.search);
+      const isResetMode = params.get("mode") === "reset" || window.location.hash.includes("type=recovery");
+      if (isResetMode) {
+        showMode("reset");
+      } else {
+        if (params.get("reason") === "unauthorized") {
+          showMsg("Your session does not have admin privileges. Please sign in with an authorized admin account.");
+        } else if (params.get("reason") === "signed_out") {
+          showMsg("You have been signed out.", "ok");
+        }
+
+        (async () => {
+          try {
+            const { data } = await client.auth.getSession();
+            if (data?.session) {
+              loginBtn.disabled = true;
+              loginBtn.textContent = "Checking session...";
+              const ok = await verifyAdminAndRedirect(data.session);
+              if (!ok) {
+                loginBtn.disabled = false;
+                loginBtn.textContent = "Sign In";
+              }
+            }
+          } catch {
+            loginBtn.disabled = false;
+            loginBtn.textContent = "Sign In";
+          }
+        })();
       }
 
-      form.addEventListener("submit", async (e) => {
+      loginForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        alertEl.hidden = true;
-        alertEl.className = "alert alert-error";
-
-        const email = emailEl.value.trim();
-        const password = passEl.value;
+        hideMsg();
+        const email = document.getElementById("email").value.trim();
+        const password = document.getElementById("password").value;
         if (!email || !password) {
-          showError("Please enter both your admin email and password.");
+          showMsg("Please enter both your admin email and password.");
           return;
         }
-
-        btn.disabled = true;
-        btn.textContent = "Verifying credentials...";
-
+        loginBtn.disabled = true;
+        loginBtn.textContent = "Signing in...";
         try {
           const { data, error } = await client.auth.signInWithPassword({ email, password });
           if (error || !data?.session) {
-            showError(error?.message || "Invalid email or password.");
-            btn.disabled = false;
-            btn.textContent = "Sign In to Admin Panel";
+            showMsg(error?.message || "Invalid email or password.");
             return;
           }
-
           await verifyAdminAndRedirect(data.session);
         } catch (err) {
-          showError(err instanceof Error ? err.message : "Unable to connect to authentication service.");
+          showMsg(err instanceof Error ? err.message : "Unable to connect.");
         } finally {
-          btn.disabled = false;
-          btn.textContent = "Sign In to Admin Panel";
+          loginBtn.disabled = false;
+          loginBtn.textContent = "Sign In";
+        }
+      });
+
+      forgotForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideMsg();
+        const email = document.getElementById("reset-email").value.trim();
+        if (!email) {
+          showMsg("Please enter your admin email address.");
+          return;
+        }
+        const resetBtn = document.getElementById("reset-btn");
+        resetBtn.disabled = true;
+        resetBtn.textContent = "Sending...";
+        try {
+          const { error } = await client.auth.resetPasswordForEmail(email, {
+            redirectTo: `${window.location.origin}/admin/login?mode=reset`,
+          });
+          if (error) {
+            showMsg(error.message);
+          } else {
+            showMsg("If that email belongs to an account, a password reset link has been sent.", "ok");
+          }
+        } catch (err) {
+          showMsg(err instanceof Error ? err.message : "Failed to send reset link.");
+        } finally {
+          resetBtn.disabled = false;
+          resetBtn.textContent = "Send Reset Link";
+        }
+      });
+
+      newPassForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        hideMsg();
+        const p1 = document.getElementById("new-password").value;
+        const p2 = document.getElementById("confirm-password").value;
+        if (p1.length < 6) {
+          showMsg("Password must be at least 6 characters.");
+          return;
+        }
+        if (p1 !== p2) {
+          showMsg("Passwords do not match.");
+          return;
+        }
+        const saveBtn = document.getElementById("save-pass-btn");
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Updating...";
+        try {
+          const { error } = await client.auth.updateUser({ password: p1 });
+          if (error) {
+            showMsg(error.message);
+          } else {
+            showMode("login");
+            showMsg("Password updated! You can now sign in.", "ok");
+          }
+        } catch (err) {
+          showMsg(err instanceof Error ? err.message : "Failed to update password.");
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Update Password";
         }
       });
     })();
