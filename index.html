@@ -876,6 +876,7 @@
         margin: auto calc(-20 * var(--m));
         overflow-x: clip;
         pointer-events: none;
+        z-index: 2;
       }
 
       .frame {
@@ -1109,6 +1110,7 @@
     .bg {
       position: absolute;
       inset: 0;
+      z-index: 0;
       background: var(--bc);
       overflow: hidden;
       pointer-events: none;
@@ -2049,6 +2051,7 @@
       body {
         overflow: visible;
         min-height: 100svh;
+        background: var(--c);
         touch-action: auto;
         overscroll-behavior-y: auto;
         scroll-behavior: auto;
@@ -2068,7 +2071,7 @@
         width: 100%;
         max-width: 100%;
         height: auto;
-        min-height: 884px;
+        min-height: max(884px, 100svh);
         overflow: visible;
         overflow: clip;
         touch-action: pan-y pinch-zoom;
@@ -2115,6 +2118,24 @@
         margin: auto calc(-20 * var(--m));
         overflow-x: clip;
         pointer-events: none;
+        z-index: 2;
+      }
+
+      /* Clip strictly to the food image band so display title words stay unclipped
+         and moving images never pass over buttons, title, name, or price. */
+      .prods {
+        top: calc(215 * var(--f));
+        bottom: auto;
+        left: 0;
+        right: 0;
+        height: calc(505 * var(--f));
+        overflow: hidden;
+        overflow: clip;
+      }
+
+      .bowl.big {
+        top: calc(20 * var(--f));
+        height: calc(465 * var(--f));
       }
 
       .frame {
@@ -2614,8 +2635,11 @@
         bgB.style.opacity = "0";
         applySlideContent(nextSlide, tr.next);
 
-        bowls[tr.prev].classList.remove("on");
-        bowls[tr.next].classList.add("on");
+        bowls.forEach((b, i) => {
+          b.style.transform = "";
+          b.style.opacity = "";
+          b.classList.toggle("on", i === tr.next);
+        });
         cur = tr.next;
       }
 
@@ -2636,15 +2660,85 @@
           scheduleAuto(3000);
           return;
         }
-        const f = measureF();
-        const vh = window.innerHeight;
+
+        // Guarantee only prev is visible before starting the transition
+        bowls.forEach((b, i) => {
+          b.style.transform = "";
+          b.style.opacity = "";
+          b.classList.toggle("on", i === prev);
+        });
+
+        const nextSlide = SLIDES[next];
         const anims = [];
         const timers = [];
 
         const tr = { prev, next, anims, timers };
         activeTransition = tr;
 
-        // 1. Old item leaves (280 ms)
+        // Mobile / stacked layout: strictly horizontal slide, zero vertical movement,
+        // and image + title + name + price + background always update together.
+        if (stackedQuery.matches) {
+          const stageEl = document.querySelector(".stage");
+          const slideDist = Math.round(
+            Math.max(window.innerWidth, stageEl ? stageEl.getBoundingClientRect().width : 0) + 40
+          );
+          const exitX = dir > 0 ? -slideDist : slideDist;
+          const enterX = dir > 0 ? slideDist : -slideDist;
+          const duration = reducedMotion ? 0 : 380;
+          const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+          // Sync title, name, price, dots, active menu item, and background immediately with the slide
+          cur = next;
+          root.style.setProperty("--c", nextSlide.c);
+          root.style.setProperty("--accent", nextSlide.accent);
+          applySlideContent(nextSlide, next);
+          bgB.style.setProperty("--bc", nextSlide.c);
+
+          if (duration === 0) {
+            finishTransition();
+            scheduleAuto(3000);
+            return;
+          }
+
+          bowls[next].classList.add("on");
+          anims.push(
+            bowls[prev].animate(
+              [
+                { transform: "translate3d(0px, 0px, 0px) rotate(-10deg)" },
+                { transform: `translate3d(${exitX}px, 0px, 0px) rotate(-10deg)` }
+              ],
+              { duration, easing, fill: "both" }
+            )
+          );
+          anims.push(
+            bowls[next].animate(
+              [
+                { transform: `translate3d(${enterX}px, 0px, 0px) rotate(-10deg)` },
+                { transform: "translate3d(0px, 0px, 0px) rotate(-10deg)" }
+              ],
+              { duration, easing, fill: "both" }
+            )
+          );
+          anims.push(
+            bgB.animate(
+              [{ opacity: 0 }, { opacity: 1 }],
+              { duration, easing: "ease-out", fill: "both" }
+            )
+          );
+
+          timers.push(
+            setTimeout(() => {
+              finishTransition();
+              scheduleAuto(3000);
+            }, duration + 20)
+          );
+          return;
+        }
+
+        const f = measureF();
+        const vh = window.innerHeight;
+
+        // Desktop: 1. Old item leaves (280 ms)
         {
           const el = bowls[prev];
           const rect = el.getBoundingClientRect();
@@ -2679,8 +2773,7 @@
           );
         }
 
-        // 3. Background crossfade + item copy swap
-        const nextSlide = SLIDES[next];
+        // 3. Background crossfade + item copy swap (synced cleanly)
         bgB.style.setProperty("--bc", nextSlide.c);
         anims.push(
           bgB.animate(
@@ -2762,21 +2855,34 @@
         );
 
         // Product medallion
-        const bowlSlow = decay(4.6, 0.9);
         const s0Big = bowls[0];
-        const s0BigRect = s0Big.getBoundingClientRect();
-        const s0BigY0 = (vh - s0BigRect.top) + 10;
-        const s0BigL = 60 * f;
-        loadAnims.push(
-          sampleCurve(s0Big, 900, 400, (t) => {
-            const ct = Math.min(0.9, t);
-            const s = bowlSlow(ct);
-            const y = (s0BigY0 - s0BigL) * Math.exp(-14 * ct) + s0BigL * s;
-            const x = -25 * f * s;
-            const r = -10 - 8 * s;
-            return `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${r.toFixed(2)}deg)`;
-          })
-        );
+        if (stackedQuery.matches) {
+          // Horizontal-only entrance on mobile so image never sweeps vertically over buttons/text
+          loadAnims.push(
+            s0Big.animate(
+              [
+                { opacity: 0, transform: `translate3d(${Math.round(vw * 0.35)}px, 0px, 0px) rotate(-10deg)` },
+                { opacity: 1, transform: "translate3d(0px, 0px, 0px) rotate(-10deg)" }
+              ],
+              { delay: 320, duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" }
+            )
+          );
+        } else {
+          const bowlSlow = decay(4.6, 0.9);
+          const s0BigRect = s0Big.getBoundingClientRect();
+          const s0BigY0 = (vh - s0BigRect.top) + 10;
+          const s0BigL = 60 * f;
+          loadAnims.push(
+            sampleCurve(s0Big, 900, 400, (t) => {
+              const ct = Math.min(0.9, t);
+              const s = bowlSlow(ct);
+              const y = (s0BigY0 - s0BigL) * Math.exp(-14 * ct) + s0BigL * s;
+              const x = -25 * f * s;
+              const r = -10 - 8 * s;
+              return `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${r.toFixed(2)}deg)`;
+            })
+          );
+        }
 
         // UI fades
         icons.forEach((ic, i) => {
