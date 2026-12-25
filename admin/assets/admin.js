@@ -102,7 +102,17 @@
     } catch {}
   }
 
-  document.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
+  // Defer AudioContext creation off the pointerdown event so first button taps stay instant (good INP).
+  let audioUnlockScheduled = false;
+  function scheduleUnlockAudio() {
+    if (!soundEnabled || audioCtx || audioUnlockScheduled) return;
+    audioUnlockScheduled = true;
+    setTimeout(() => {
+      audioUnlockScheduled = false;
+      unlockAudio();
+    }, 0);
+  }
+  document.addEventListener("click", scheduleUnlockAudio, { once: true, passive: true });
   if (soundToggle) {
     updateSoundButton();
     soundToggle.addEventListener("click", () => {
@@ -311,18 +321,32 @@
     );
 
     const holder = document.getElementById("admin-qr-holder");
-    if (window.QRCode) {
-      new window.QRCode(holder, {
-        text: upiUrl,
-        width: 220,
-        height: 220,
-        colorDark: "#0f172a",
-        colorLight: "#ffffff",
-        correctLevel: window.QRCode.CorrectLevel.M,
-      });
-    } else {
-      holder.innerHTML = `<div class="mono" style="padding:12px;word-break:break-all;font-size:12px;">${esc(upiUrl)}</div>`;
+    if (holder) {
+      holder.style.minWidth = "220px";
+      holder.style.minHeight = "220px";
+      holder.style.display = "grid";
+      holder.style.placeItems = "center";
     }
+    // Render QR matrix after the modal paints so the tap response stays fast (low INP).
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const target = document.getElementById("admin-qr-holder");
+        if (!target) return;
+        target.innerHTML = "";
+        if (window.QRCode) {
+          new window.QRCode(target, {
+            text: upiUrl,
+            width: 220,
+            height: 220,
+            colorDark: "#0f172a",
+            colorLight: "#ffffff",
+            correctLevel: window.QRCode.CorrectLevel.M,
+          });
+        } else {
+          target.innerHTML = `<div class="mono" style="padding:12px;word-break:break-all;font-size:12px;">${esc(upiUrl)}</div>`;
+        }
+      }, 0);
+    });
 
     document.getElementById("qr-close").addEventListener("click", closeModal);
     document.getElementById("qr-mark-paid").addEventListener("click", async () => {
