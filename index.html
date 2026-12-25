@@ -1664,6 +1664,119 @@
       color: color-mix(in srgb, var(--c) 86%, #000);
     }
 
+    /* Horizontal side-by-side scrolling card row for #menu-drawer only */
+    #menu-drawer {
+      overflow: hidden;
+    }
+
+    #menu-drawer .menu-panel {
+      max-width: min(960px, calc(100vw - 32px));
+      overflow-x: hidden;
+      overflow-y: auto;
+      padding: 20px 18px 20px;
+    }
+
+    #menu-drawer .menu-list {
+      flex-direction: row;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 12px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scroll-snap-type: x mandatory;
+      scroll-padding-inline: 2px;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-x: contain;
+      touch-action: pan-x pan-y pinch-zoom;
+      padding: 4px 2px 12px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, .38) transparent;
+    }
+
+    #menu-drawer .menu-list::-webkit-scrollbar {
+      height: 6px;
+    }
+
+    #menu-drawer .menu-list::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    #menu-drawer .menu-list::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, .36);
+      border-radius: 99px;
+    }
+
+    #menu-drawer .menu-item {
+      flex: 0 0 212px;
+      width: auto;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      text-align: center;
+      gap: 10px;
+      padding: 14px 12px 14px;
+      border-radius: 20px;
+      scroll-snap-align: start;
+      cursor: pointer;
+    }
+
+    #menu-drawer .menu-thumb {
+      width: 112px;
+      height: 112px;
+    }
+
+    #menu-drawer .menu-item-info {
+      flex: 0 0 auto;
+      width: 100%;
+    }
+
+    #menu-drawer .menu-item-name {
+      font-size: 16px;
+      line-height: 1.25;
+    }
+
+    #menu-drawer .menu-item-price {
+      font-size: 14px;
+      margin-top: 3px;
+    }
+
+    #menu-drawer .menu-add-btn {
+      width: 100%;
+      margin-top: 2px;
+      padding: 9px 14px;
+      border-radius: 99px;
+      border: 0;
+      background: #fff;
+      color: color-mix(in srgb, var(--c) 86%, #000);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.14s ease, opacity 0.14s ease;
+    }
+
+    #menu-drawer .menu-add-btn:active {
+      transform: scale(0.96);
+    }
+
+    @media (max-width: 640px) {
+      #menu-drawer .menu-panel {
+        max-width: 100%;
+        padding: 18px 14px 18px;
+      }
+
+      /* Show 1 full card plus a clear peek of the next card on phones (e.g., 360px) */
+      #menu-drawer .menu-item {
+        flex: 0 0 78%;
+        padding: 16px 14px 14px;
+      }
+
+      #menu-drawer .menu-thumb {
+        width: 124px;
+        height: 124px;
+      }
+    }
+
     .cart-empty {
       text-align: center;
       padding: 26px 12px;
@@ -2222,38 +2335,38 @@
           <button class="menu-close" id="menu-close" type="button" aria-label="Close menu">×</button>
         </div>
         <div class="menu-list">
-          <button class="menu-item on" type="button" data-index="0">
+          <div class="menu-item on" role="group" aria-label="Chocolate Donuts" data-index="0">
             <img class="menu-thumb" src="images/image_1.webp" alt="Chocolate Donuts">
             <span class="menu-item-info">
               <span class="menu-item-name">Chocolate Donuts</span>
               <span class="menu-item-price">₹30</span>
             </span>
-            <span class="menu-item-tag">View</span>
-          </button>
-          <button class="menu-item" type="button" data-index="1">
+            <button class="menu-add-btn" type="button" data-add-index="0">Add to Cart</button>
+          </div>
+          <div class="menu-item" role="group" aria-label="Bamboloni" data-index="1">
             <img class="menu-thumb" src="images/image_2.webp" alt="Bamboloni">
             <span class="menu-item-info">
               <span class="menu-item-name">Bamboloni</span>
               <span class="menu-item-price">₹30</span>
             </span>
-            <span class="menu-item-tag">View</span>
-          </button>
-          <button class="menu-item" type="button" data-index="2">
+            <button class="menu-add-btn" type="button" data-add-index="1">Add to Cart</button>
+          </div>
+          <div class="menu-item" role="group" aria-label="Sandwich" data-index="2">
             <img class="menu-thumb" src="images/image_3.webp" alt="Sandwich">
             <span class="menu-item-info">
               <span class="menu-item-name">Sandwich</span>
               <span class="menu-item-price">₹40</span>
             </span>
-            <span class="menu-item-tag">View</span>
-          </button>
-          <button class="menu-item" type="button" data-index="3">
+            <button class="menu-add-btn" type="button" data-add-index="2">Add to Cart</button>
+          </div>
+          <div class="menu-item" role="group" aria-label="Lays Recipe" data-index="3">
             <img class="menu-thumb" src="images/image_4.webp" alt="Lays Recipe">
             <span class="menu-item-info">
               <span class="menu-item-name">Lays Recipe</span>
               <span class="menu-item-price">₹30</span>
             </span>
-            <span class="menu-item-tag">View</span>
-          </button>
+            <button class="menu-add-btn" type="button" data-add-index="3">Add to Cart</button>
+          </div>
         </div>
       </div>
     </div>
@@ -2797,6 +2910,19 @@
         buyStep.hidden = itemQty === 0;
         addToCartBtn.hidden = itemQty > 0;
         addToCartBtn.textContent = "Add to Cart";
+
+        menuDrawer.querySelectorAll(".menu-item").forEach((card) => {
+          const idx = Number(card.dataset.index);
+          const s = SLIDES[idx];
+          if (!s) return;
+          const priceEl = card.querySelector(".menu-item-price");
+          if (priceEl) priceEl.textContent = `₹${s.unitPrice}`;
+          const addBtn = card.querySelector(".menu-add-btn");
+          if (addBtn) {
+            const q = cart.get(idx) || 0;
+            addBtn.textContent = q > 0 ? `Add More (${q})` : "Add to Cart";
+          }
+        });
       }
 
       minusBtn.addEventListener("click", (e) => {
@@ -3120,10 +3246,15 @@
       function openMenu() {
         clearAuto();
         closeCart(true);
+        syncProductControls();
         menuDrawer.classList.add("open");
         menuDrawer.setAttribute("aria-hidden", "false");
         syncBodyScrollLock();
-        observeScrollReveal(menuItems, 55);
+        // Keep all cards in the horizontal row immediately visible while swiping
+        menuItems.forEach((el) => {
+          el.classList.remove("reveal-on-scroll");
+          el.classList.add("in-view");
+        });
       }
 
       function closeMenu(skipAuto) {
@@ -3161,6 +3292,20 @@
       });
 
       menuItems.forEach((item) => {
+        const addBtn = item.querySelector(".menu-add-btn");
+        if (addBtn) {
+          addBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const idx = Number(addBtn.dataset.addIndex);
+            const prev = cart.get(idx) || 0;
+            if (prev < 99) {
+              cart.set(idx, prev + 1);
+              updateCartBadge();
+              renderCart();
+              syncProductControls();
+            }
+          });
+        }
         item.addEventListener("click", () => {
           const target = Number(item.dataset.index);
           menuDrawer.classList.remove("open");
